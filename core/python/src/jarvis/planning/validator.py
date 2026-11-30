@@ -11,11 +11,10 @@ Responsabilidades:
 from __future__ import annotations
 
 import re
-from typing import Any
 
 from jarvis.planning.dag import PlanDAG, PlanValidationError
 from jarvis.planning.plan_models import PlanDefinition, TaskDefinition
-from jarvis.skills.registry import SkillNotFoundError, SkillRegistry
+from jarvis.skills.registry import SkillRegistry
 from jarvis.tools_engine.policy_engine import RiskLevel
 from jarvis.tools_engine.schemas import SchemaValidationError
 

@@ -43,3 +43,26 @@ python -m pytest -q tests
 ```
 
 O runtime Electron não importa os módulos Python diretamente; ele fala com o worker por JSONL.
+
+
+## Home Assistant
+
+A skill `home_assistant_control` foi migrada e exposta no MCP do JARVIS. Ela
+controla luzes ou ativa uma cena nomeada, passando pelo `SkillDispatcher` e pela
+política R2. Toda ação de controle exige modo de escrita e aprovação explícita,
+com token temporário vinculado ao `action`, `target`, plano, tarefa e workspace.
+A skill é não idempotente para que uma execução interrompida não seja repetida
+automaticamente.
+
+A configuração sem segredos está em `config/home_assistant.json`. A credencial
+é lida em memória pelo adaptador `WindowsCredentialStore`, usando pywin32; nunca
+é salva no JSON ou enviada ao modelo. `home_assistant_status` verifica
+disponibilidade e quantidade de luzes/cenas sem expor o token.
+
+## Privacidade entre workspaces
+
+`development`, `studio_rk` e `treinador_ruan` são classificados como local-only.
+Até que o roteador do AgentRunner garanta o uso exclusivo de Ollama nesses escopos,
+consultas de memória, histórico e busca de arquivos nesses workspaces são
+bloqueadas para impedir que os resultados sejam enviados aos provedores em nuvem.
+Os demais workspaces seguem as regras de `PrivacyPolicy`.

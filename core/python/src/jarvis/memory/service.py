@@ -16,10 +16,9 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
 
 from jarvis.intelligence.intent.classifier import IntentClassification, IntentType
-from jarvis.memory.database import InvalidWorkspaceError, MemoryManager, VALID_WORKSPACES
+from jarvis.memory.database import InvalidWorkspaceError, MemoryManager
 
 LOGGER = logging.getLogger(__name__)
 

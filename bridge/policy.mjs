@@ -132,6 +132,15 @@ export function decideTool(name, allowWrites = false) {
 
   const server = mcpServerOf(name)
   if (server) {
+    // These external controllers remain default-deny until their dedicated
+    // local-only routing and per-action approval adapters are implemented.
+    const pendingExternalControllers = new Set([
+      'windows', 'windows-mcp-server', 'windows_mcp_server',
+      'flaui', 'flaui-mcp', 'flaui_mcp',
+      'jarvis_pywinauto',
+      'browser-use', 'browser_use', 'composio',
+    ])
+    if (pendingExternalControllers.has(server)) return false
     // The HUD, and the interface controls beside it. Both run in this process
     // and draw on our own screen, so neither is something to withhold —
     // without them JARVIS has no display at all. They also have to be named
@@ -153,15 +162,11 @@ export function decideTool(name, allowWrites = false) {
     // indicator the user can see for as long as it is live.
     if (server === 'jarvis_eyes') return true
 
-    // Memory writes and plan approvals have their own R2/R3 approval gate in
-    // the migrated Python core. Let the request reach that gate even when the
-    // general write mode is disabled; no mutation occurs without its exact,
-    // single-use, short-lived approval token.
-    if (server === 'jarvis_core') {
-      const coreTool = mcpToolOf(name)
-      if (coreTool === 'save_memory' || coreTool === 'delete_memory' || coreTool === 'approve_plan') {
-        return true
-      }
+    // Only the Home Assistant status probe is read-only. Memory mutations,
+    // Home Assistant controls and plan approval also require the machine-level
+    // write switch; the Python core then applies its exact R2/R3 approval token.
+    if (server === 'jarvis_core' && mcpToolOf(name) === 'home_assistant_status') {
+      return true
     }
 
     const tool = mcpToolOf(name)

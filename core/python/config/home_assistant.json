@@ -1,0 +1,5 @@
+{
+  "enabled": true,
+  "base_url": "http://192.168.1.9:8123",
+  "timeout_seconds": 5.0
+}

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from jarvis.planning.plan_models import PlanDefinition, TaskDefinition, PlanStatus, TaskStatus
-from jarvis.application.execution_manager import ExecutionManager, PlanExecutionSummary
+from jarvis.application.execution_manager import ExecutionManager
 from jarvis.skills.contracts import Skill, SkillExecutionContext, SkillResult
 from jarvis.skills.registry import SkillRegistry
 from jarvis.skills.dispatcher import SkillDispatcher

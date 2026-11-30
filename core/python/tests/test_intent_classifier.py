@@ -10,7 +10,6 @@ Valida:
 """
 from __future__ import annotations
 
-import time
 import pytest
 
 from jarvis.intelligence.intent.classifier import IntentClassifier, IntentType

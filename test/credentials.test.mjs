@@ -35,3 +35,11 @@ test('getCredential returns string in memory without writing to files', { skip: 
   assert.ok(openrouter && typeof openrouter === 'string');
   assert.ok(openrouter.length > 10);
 });
+
+test('credential adapter accepts only the additional fixed integration targets', () => {
+  assert.throws(() => getCredential('arbitrary'), /Unauthorized provider/)
+  assert.throws(() => getCredential('../actual'), /Unauthorized provider/)
+  assert.equal(typeof hasCredential('actual'), 'boolean')
+  assert.equal(typeof hasCredential('firefly'), 'boolean')
+  assert.equal(typeof hasCredential('composio'), 'boolean')
+})

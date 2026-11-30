@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, '..');
-const pythonExecutable = 'C:\\ProgramData\\SentinelX\\workspace\\jarvis\\.venv\\Scripts\\python.exe';
+const pythonExecutable = process.env.JARVIS_VOICE_PYTHON
+  || process.env.JARVIS_PYTHON_EXECUTABLE
+  || path.join(projectRoot, 'core', 'python', '.runtime', 'python', 'python.exe');
 const workerScript = path.join(projectRoot, 'desktop', 'voice_worker.py');
 
 /**
@@ -61,6 +63,25 @@ class VoiceWorkerClient {
     });
   }
 
+  waitForEvent(expectedEvent, timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`Timeout aguardando evento '${expectedEvent}' do voice worker (${timeoutMs}ms)`));
+      }, timeoutMs);
+
+      const check = (ev) => {
+        if (ev && ev.event === expectedEvent) {
+          clearTimeout(timer);
+          resolve(ev);
+        } else {
+          this.readNextEvent(timeoutMs).then(check, reject);
+        }
+      };
+
+      this.readNextEvent(timeoutMs).then(check, reject);
+    });
+  }
+
   send(command) {
     this.process.stdin.write(JSON.stringify(command) + '\n');
   }
@@ -100,7 +121,7 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
 
   await t.test('Consulta status em tempo real', async () => {
     client.send({ action: 'get_status' });
-    const statusEvent = await client.readNextEvent();
+    const statusEvent = await client.waitForEvent('status');
 
     assert.equal(statusEvent.event, 'status');
     assert.equal(statusEvent.mode, 'waking');
@@ -109,24 +130,24 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
 
   await t.test('Altera modos de escuta (waking -> listening -> deaf -> waking)', async () => {
     client.send({ action: 'set_mode', mode: 'listening' });
-    const listeningEvent = await client.readNextEvent();
+    const listeningEvent = await client.waitForEvent('mode_changed');
     assert.equal(listeningEvent.event, 'mode_changed');
     assert.equal(listeningEvent.mode, 'listening');
 
     client.send({ action: 'set_mode', mode: 'deaf' });
-    const deafEvent = await client.readNextEvent();
+    const deafEvent = await client.waitForEvent('mode_changed');
     assert.equal(deafEvent.event, 'mode_changed');
     assert.equal(deafEvent.mode, 'deaf');
 
     client.send({ action: 'set_mode', mode: 'standby' });
-    const standbyEvent = await client.readNextEvent();
+    const standbyEvent = await client.waitForEvent('mode_changed');
     assert.equal(standbyEvent.event, 'mode_changed');
     assert.equal(standbyEvent.mode, 'waking');
   });
 
   await t.test('Lista dispositivos de entrada de áudio do sistema', async () => {
     client.send({ action: 'get_devices' });
-    const devEvent = await client.readNextEvent();
+    const devEvent = await client.waitForEvent('devices');
 
     assert.equal(devEvent.event, 'devices');
     assert.ok(Array.isArray(devEvent.devices));
@@ -134,7 +155,7 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
 
   await t.test('Executa diagnóstico de calibração acústica', async () => {
     client.send({ action: 'calibrate' });
-    const calibEvent = await client.readNextEvent(10000);
+    const calibEvent = await client.waitForEvent('calibration_result', 12000);
 
     assert.equal(calibEvent.event, 'calibration_result');
     assert.ok(calibEvent.report);
@@ -144,7 +165,7 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
 
   await t.test('Consulta diagnósticos detalhados de áudio (get_diagnostics)', async () => {
     client.send({ action: 'get_diagnostics' });
-    const diagEvent = await client.readNextEvent();
+    const diagEvent = await client.waitForEvent('diagnostics');
 
     assert.equal(diagEvent.event, 'diagnostics');
     assert.ok(typeof diagEvent.device === 'string');

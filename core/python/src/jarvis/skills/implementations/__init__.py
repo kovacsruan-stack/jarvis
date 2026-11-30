@@ -6,6 +6,7 @@ from jarvis.skills.implementations.basic_skills import (
     SearchFileSkill,
     SystemInfoSkill,
 )
+from jarvis.skills.implementations.home_assistant_skill import HomeAssistantControlSkill
 
 __all__ = [
     "SystemInfoSkill",
@@ -13,4 +14,5 @@ __all__ = [
     "QueryMemorySkill",
     "SaveMemorySkill",
     "SearchFileSkill",
+    "HomeAssistantControlSkill",
 ]

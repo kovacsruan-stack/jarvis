@@ -391,7 +391,7 @@ A configuração de referência está em
 provedores externos começam desativados e com permissões restritas. Consulte o
 catálogo antes de instalar ou habilitar qualquer integração.
 
- 
+
 ## Núcleo persistente consolidado
 
 O JARVIS Desktop agora incorpora o núcleo de orquestração do projeto legado em
@@ -405,7 +405,45 @@ classificador de intenções, skills tipadas, política R0–R4, aprovações de
 recuperação segura. A integração MCP está em `bridge/legacy-core.mjs`.
 
 O banco migrado fica em `core/python/data/jarvis_memory.db`. Para detalhes do
-protocolo e execução, consulte `core/python/README.md`. O repositório antigo
-continua preservado como arquivo de recuperação até que o runtime Python
-compartilhado tenha sido reacomodado fora dele; ele não é o ponto de entrada do
-aplicativo consolidado.
+protocolo e execução, consulte `core/python/README.md`. O projeto antigo
+permanece preservado como cópia de recuperação. O aplicativo novo usa o runtime
+Python incorporado em `core/python/.runtime` e não depende do ambiente virtual
+ou da pasta de execução do projeto antigo.
+
+
+### Integração local Home Assistant
+
+O núcleo Python consolidado também inclui a skill `home_assistant_control`.
+Ela permite consultar o status da integração e, quando há token disponível no
+Windows Credential Manager, controlar lâmpadas e ativar cenas. Operações de
+controle são classificadas como R2, exigem o modo de escrita do JARVIS e uma
+aprovação temporária de uso único vinculada à ação e ao alvo. A integração não
+lê nem grava tokens em arquivos de configuração.
+
+A configuração sem segredos fica em
+`core/python/config/home_assistant.json`. O token é lido exclusivamente do
+Windows Credential Manager. O status atualmente encontrado nesta máquina é
+`CREDENTIAL_MISSING`, portanto nenhum dispositivo é acionado até que o token
+seja cadastrado.
+
+Workspaces `development`, `studio_rk` e `treinador_ruan` são classificados como
+local-only pela política migrada. Como o roteador atual ainda pode enviar chamadas
+para provedores de nuvem, consultas de memória, histórico e arquivos nesses
+escopos são bloqueadas preventivamente até que o roteamento exclusivamente local
+seja garantido.
+
+
+## Runtime Python e modelos locais
+
+Todos os workers Python do Electron — bridge/core persistente, voz e holograma —
+usam o runtime consolidado em `core/python/.runtime/python`. As dependências de
+áudio estão fixadas em `core/python/requirements-voice.txt`; as dependências
+opcionais do núcleo estão em `core/python/requirements-core.txt`.
+
+Os modelos locais Faster-Whisper, Vosk, cache Hugging Face e TTS ficam em
+`models/`. Esse diretório é excluído do Git por conter pesos binários. Os
+caminhos em `desktop/voice_config.json` são relativos à raiz do projeto e
+resolvidos em runtime; não dependem mais do repositório legado.
+
+O script agendado do Ollama agora aponta para `scripts/ollama-serve.ps1`
+deste repositório, preservando o diretório de modelos Ollama já existente.

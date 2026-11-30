@@ -9,9 +9,8 @@ from __future__ import annotations
 import enum
 import logging
 from dataclasses import dataclass
-from typing import Any
 
-from jarvis.memory.database import MemoryManager, VALID_WORKSPACES
+from jarvis.memory.database import MemoryManager
 
 LOGGER = logging.getLogger(__name__)
 

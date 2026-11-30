@@ -1,4 +1,4 @@
-from jarvis.tools_engine import ToolRegistry, ToolResult
+from jarvis.tools_engine import ToolRegistry
 
 def test_tool_registry_execution() -> None:
     reg = ToolRegistry()

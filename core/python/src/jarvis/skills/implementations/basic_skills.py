@@ -148,11 +148,19 @@ class QueryMemorySkill(Skill):
         if not results:
             return SkillResult(success=True, output=f"Nenhum registro correspondente no workspace '{ws}'.", data={"items": []})
 
-        lines = [f"Encontrei {len(results)} memória(s) no workspace '{ws}':"]
-        for r in results:
-            lines.append(f"- [{r['category'].upper()}] {r['key']}: {r['value']}")
+        safe_results = []
+        for item in results:
+            value = str(item.get("value", ""))
+            safe_item = dict(item)
+            if self.memory_service.manager.contains_sensitive_data(value):
+                safe_item["value"] = "[REDACTED_SENSITIVE_CONTENT]"
+            safe_results.append(safe_item)
 
-        return SkillResult(success=True, output="\n".join(lines), data={"items": results})
+        lines = [f"Encontrei {len(safe_results)} memória(s) no workspace '{ws}':"]
+        for item in safe_results:
+            lines.append(f"- [{item['category'].upper()}] {item['key']}: {item['value']}")
+
+        return SkillResult(success=True, output="\n".join(lines), data={"items": safe_results})
 
 
 class SaveMemorySkill(Skill):

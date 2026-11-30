@@ -4,13 +4,12 @@ Valida ordenação topológica, detecção de ciclos, injeção de prompt e deco
 """
 
 import pytest
-from jarvis.planning.plan_models import PlanDefinition, TaskDefinition, TaskStatus, PlanStatus
+from jarvis.planning.plan_models import PlanDefinition, TaskDefinition
 from jarvis.planning.dag import PlanDAG, PlanValidationError, CycleDetectedError, InvalidDependencyError
 from jarvis.planning.validator import PlanValidator
 from jarvis.planning.planner import HierarchicalPlanner
 from jarvis.skills.registry import SkillRegistry
 from jarvis.skills.implementations.basic_skills import SystemInfoSkill, QueryMemorySkill, SaveMemorySkill, OpenAppSkill
-from jarvis.memory.service import MemoryService
 
 
 def test_dag_topological_sort_linear():

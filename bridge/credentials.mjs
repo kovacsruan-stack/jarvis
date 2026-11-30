@@ -15,14 +15,24 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ALLOWED_PROVIDERS = new Set(['gemini', 'groq', 'openrouter']);
-const TARGET_PREFIX = 'JARVIS/AI';
+const CREDENTIAL_TARGETS = Object.freeze({
+  gemini: 'JARVIS/AI/GEMINI_API_KEY',
+  groq: 'JARVIS/AI/GROQ_API_KEY',
+  openrouter: 'JARVIS/AI/OPENROUTER_API_KEY',
+  actual: 'JARVIS/FINANCE/ACTUAL_SERVER_PASSWORD',
+  firefly: 'JARVIS/FINANCE/FIREFLY_TOKEN',
+  composio: 'JARVIS/SAAS/COMPOSIO_API_KEY',
+  mem0: 'JARVIS/MEMORY/MEM0_API_KEY',
+});
 
 // In-memory cache for the lifetime of this process
 const memoryCache = new Map();
 
-const PYTHON_PATH = 'C:\\ProgramData\\SentinelX\\workspace\\jarvis\\.venv\\Scripts\\python.exe';
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const PYTHON_PATH = join(ROOT, 'core', 'python', '.runtime', 'python', 'python.exe');
 
 /**
  * Retrieves the secret from Windows Credential Manager into memory.
@@ -30,8 +40,9 @@ const PYTHON_PATH = 'C:\\ProgramData\\SentinelX\\workspace\\jarvis\\.venv\\Scrip
  */
 export function getCredential(provider) {
   const p = String(provider ?? '').trim().toLowerCase();
-  if (!ALLOWED_PROVIDERS.has(p)) {
-    throw new Error(`Unauthorized provider: ${provider}. Allowed: ${Array.from(ALLOWED_PROVIDERS).join(', ')}`);
+  const target = CREDENTIAL_TARGETS[p];
+  if (!target) {
+    throw new Error('Unauthorized provider: ' + (p || '(empty)'));
   }
 
   if (memoryCache.has(p)) {
@@ -47,7 +58,7 @@ export function getCredential(provider) {
 import sys
 import win32cred
 try:
-    cred = win32cred.CredRead('${TARGET_PREFIX}/${p.toUpperCase()}_API_KEY', win32cred.CRED_TYPE_GENERIC, 0)
+    cred = win32cred.CredRead('${target}', win32cred.CRED_TYPE_GENERIC, 0)
     blob = cred.get('CredentialBlob', b'')
     if isinstance(blob, bytes):
         try:
@@ -111,7 +122,7 @@ public class CredReader {
     }
 }
 "@ -ErrorAction SilentlyContinue;
-$val = [CredReader]::Read("${TARGET_PREFIX}/${p.toUpperCase()}_API_KEY");
+$val = [CredReader]::Read("${target}");
 if ($val) { [Console]::Out.Write($val) }
 `;
       const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {

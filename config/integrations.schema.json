@@ -57,7 +57,7 @@
         "enabled": { "type": "boolean" },
         "primary": { "const": "actual-budget" },
         "alternative": { "const": "firefly-iii" },
-        "accessMode": { "enum": ["read-only", "read-write"] },
+        "accessMode": { "const": "read-only" },
         "allowTransactionCreation": { "type": "boolean" },
         "allowTransfers": { "type": "boolean" },
         "supportedImports": { "type": "array", "items": { "enum": ["OFX", "CSV"] }, "uniqueItems": true },

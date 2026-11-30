@@ -41,6 +41,9 @@ venv/
 public/mediapipe/
 
  
+# Local AI models and runtime data (never commit model weights or user memory)
+/models/
+
 # JARVIS persistent local data (never commit user memory or audit records)
 core/python/data/*.db
 core/python/data/*.db-*
@@ -55,3 +58,9 @@ core/python/.ruff_cache/
 .pytest_cache/
 
 
+
+# User-local integration configuration may contain service endpoints and identities.
+config/integrations.local.json
+
+# Mem0 local service configuration is private and must not be committed.
+config/mem0.local.json

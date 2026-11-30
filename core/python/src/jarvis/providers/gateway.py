@@ -9,7 +9,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable
 
-from jarvis.providers.contracts import ChatMessage, CompletionRequest, CompletionResult, ModelProvider
+from jarvis.providers.contracts import CompletionRequest, CompletionResult, ModelProvider
 from jarvis.security.windows_credentials import WindowsCredentialStore
 
 LOGGER = logging.getLogger(__name__)

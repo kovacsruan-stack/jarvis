@@ -122,12 +122,45 @@ test('only the built-ins JARVIS uses are offered', () => {
   assert.ok(builtinTools(true).includes('Bash'))
 })
 
- 
-test('persisted memory mutations enter the exact-approval gate without enabling general writes', () => {
-  assert.equal(decideTool('mcp__jarvis_core__save_memory'), true)
-  assert.equal(decideTool('mcp__jarvis_core__delete_memory'), true)
-  assert.equal(decideTool('mcp__jarvis_core__approve_plan'), true)
-  assert.equal(decideTool('mcp__jarvis_core__execute_plan'), false)
-  assert.equal(decideTool('mcp__jarvis_core__open_app'), false)
-  assert.equal(decideTool('mcp__jarvis_core__execute_plan', true), true)
+
+test('memory writes and plan approval require both machine write mode and core approval', () => {
+  for (const name of [
+    'mcp__jarvis_core__save_memory',
+    'mcp__jarvis_core__delete_memory',
+    'mcp__jarvis_core__approve_plan',
+    'mcp__jarvis_core__execute_plan',
+    'mcp__jarvis_core__control_home_assistant',
+    'mcp__jarvis_core__open_app',
+  ]) {
+    assert.equal(decideTool(name), false)
+    assert.equal(decideTool(name, true), true)
+  }
+})
+
+
+test('Home Assistant status is read-only while its control remains behind write mode', () => {
+  assert.equal(decideTool('mcp__jarvis_core__home_assistant_status'), true)
+  assert.equal(decideTool('mcp__jarvis_core__control_home_assistant'), false)
+  assert.equal(decideTool('mcp__jarvis_core__control_home_assistant', true), true)
+})
+
+test('unreviewed Windows, Browser Use and Composio MCP servers remain default-deny', () => {
+  const names = [
+    'mcp__windows__Snapshot',
+    'mcp__windows__Click',
+    'mcp__windows_mcp_server__GetText',
+    'mcp__flaui_mcp__windows_click',
+    'mcp__browser_use__search',
+    'mcp__composio__GMAIL_SEND_EMAIL',
+  ]
+  for (const name of names) {
+    assert.equal(decideTool(name, false), false, name + ' must be blocked in read-only mode')
+    assert.equal(decideTool(name, true), false, name + ' must stay blocked behind global write mode')
+  }
+})
+
+test('JARVIS pywinauto metadata remains blocked until the turn is guaranteed local', () => {
+  assert.equal(decideTool('mcp__jarvis_pywinauto__list_windows'), false)
+  assert.equal(decideTool('mcp__jarvis_pywinauto__inspect_window'), false)
+  assert.equal(decideTool('mcp__jarvis_pywinauto__click'), false)
 })

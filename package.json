@@ -13,15 +13,17 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "test:progressive": "node test/progressive_battery.mjs",
     "test:python": "\"core\\python\\.runtime\\python\\python.exe\" -m pytest -q core\\python\\tests",
-    "lint:python": "\"core\\python\\.runtime\\python\\python.exe\" -m ruff check core\\python\\worker.py",
+    "lint:python": "\"core\\python\\.runtime\\python\\python.exe\" -m ruff check core\\python\\src\\jarvis core\\python\\tests core\\python\\worker.py",
+    "runtime:setup": "powershell -ExecutionPolicy Bypass -File scripts/bootstrap-runtime.ps1",
     "preview": "vite preview",
     "bridge": "node bridge/server.mjs",
     "bridge:writes": "node bridge/server.mjs --writes",
     "setup": "node scripts/setup.mjs",
-    "desktop": "electron ."
+    "desktop": "electron .",
+    "test:promptfoo": "promptfoo eval -c promptfooconfig.yaml -j 1"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.220",

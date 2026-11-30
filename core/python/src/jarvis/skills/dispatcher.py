@@ -17,10 +17,10 @@ import time
 from typing import Any
 
 from jarvis.skills.contracts import SkillExecutionContext, SkillResult
-from jarvis.skills.registry import SkillNotFoundError, SkillRegistry
+from jarvis.skills.registry import SkillRegistry
 from jarvis.tools_engine.approval_service import ApprovalService
 from jarvis.tools_engine.audit import AuditLog
-from jarvis.tools_engine.policy_engine import PolicyDecision, PolicyEngine, RiskLevel
+from jarvis.tools_engine.policy_engine import PolicyDecision, PolicyEngine
 from jarvis.tools_engine.schemas import SchemaValidationError
 
 LOGGER = logging.getLogger(__name__)

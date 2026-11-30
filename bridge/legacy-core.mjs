@@ -12,7 +12,7 @@ const PYTHON_RUNTIME = join(ROOT, 'core', 'python', '.runtime', 'python', 'pytho
 const WORKER = join(ROOT, 'core', 'python', 'worker.py')
 const DATA_DIR = join(ROOT, 'core', 'python', 'data')
 const WORKSPACES = ['personal', 'ads', 'development', 'treinador_ruan', 'studio_rk']
-const SKILLS = ['system_info', 'open_app', 'query_memory', 'save_memory', 'search_file']
+const SKILLS = ['system_info', 'open_app', 'query_memory', 'save_memory', 'search_file', 'home_assistant_control']
 const MAX_BUFFER_CHARS = 2_000_000
 const REQUEST_TIMEOUT_MS = 60_000
 
@@ -268,6 +268,23 @@ export function createLegacyCore() {
         async (args) => call('search_file', args),
       ),
       tool(
+        'home_assistant_status',
+        'Consulta se o Home Assistant está habilitado, configurado e acessível, sem expor credenciais.',
+        z.object({}),
+        async (args) => call('home_assistant_status', args),
+      ),
+      tool(
+        'control_home_assistant',
+        'Controla lâmpadas ou ativa uma cena no Home Assistant local. Requer modo de escrita e aprovação explícita R2; quando receber requires_approval, explique a ação ao usuário e aguarde confirmação antes de repetir os mesmos argumentos com approval_token.',
+        z.object({
+          action: z.enum(['lights_on', 'lights_off', 'activate_scene']),
+          target: z.string().min(1).max(120),
+          workspace: workspaceSchema,
+          approval_token: z.string().min(1).max(64).optional(),
+        }),
+        async (args) => call('home_assistant_control', args),
+      ),
+      tool(
         'execute_plan',
         'Executa um plano DAG persistente com até 10 tarefas e apenas skills registradas. R2/R3 exigem aprovação; R4 é bloqueado. Requer modo de escrita.',
         z.object({
@@ -315,7 +332,14 @@ export function createLegacyCore() {
       if (!child) return
       const current = child
       child = null
-      current.kill()
+      return new Promise((resolve) => {
+        if (current.exitCode !== null) {
+          resolve()
+          return
+        }
+        current.once('exit', () => resolve())
+        current.kill()
+      })
     },
   }
 }

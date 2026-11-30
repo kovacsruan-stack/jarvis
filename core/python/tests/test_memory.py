@@ -1,6 +1,5 @@
 from pathlib import Path
 import sqlite3
-import pytest
 from jarvis.memory import MemoryManager
 
 def test_memory_crud_and_privacy(tmp_path: Path) -> None:

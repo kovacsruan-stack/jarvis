@@ -20,7 +20,7 @@ from typing import Any
 from jarvis.tools_engine.approval_service import ApprovalService
 from jarvis.tools_engine.audit import AuditLog
 from jarvis.tools_engine.policy_engine import PolicyDecision, PolicyEngine, RiskLevel
-from jarvis.tools_engine.registry import ToolDefinition, ToolRegistry, ToolResult
+from jarvis.tools_engine.registry import ToolRegistry, ToolResult
 from jarvis.tools_engine.schemas import SchemaValidationError
 
 LOGGER = logging.getLogger(__name__)

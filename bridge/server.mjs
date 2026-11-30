@@ -24,6 +24,7 @@ import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { createLegacyCore } from './legacy-core.mjs'
+import { createIntegrationsServer } from './integrations.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -1305,11 +1306,13 @@ wss.on('connection', (socket) => {
   // O núcleo legado foi migrado para este projeto e exposto como um único MCP interno.
   // A memória SQLite é compartilhada entre sockets; cada conexão mantém seu session_id.
   const legacyCore = createLegacyCore()
+  const integrationsServer = createIntegrationsServer({ mcpServerNames: Object.keys(MCP_SERVERS) })
   const jarvisSessionId = randomUUID()
 
   const socketMcpServers = {
     ...MCP_SERVERS,
     jarvis_core: legacyCore.server,
+    jarvis_integrations: integrationsServer,
     jarvis: displayServer(
       (panel) => send({ type: 'panel', panel }),
       (blade) => send({ type: 'blade', blade }),
@@ -1332,7 +1335,7 @@ wss.on('connection', (socket) => {
 
     send({
       type: 'ready',
-      servers: ['jarvis', 'jarvis_core', 'jarvis_ui', 'jarvis_chrome', 'jarvis_eyes', 'gemini', 'groq', 'openrouter', 'ollama'],
+      servers: ['jarvis', 'jarvis_core', 'jarvis_integrations', 'jarvis_ui', 'jarvis_chrome', 'jarvis_eyes', 'gemini', 'groq', 'openrouter', 'ollama'],
     })
 
     socket.on('message', async (raw) => {
@@ -1355,6 +1358,27 @@ wss.on('connection', (socket) => {
           activeAbortController.abort()
         }
         activeAbortController = new AbortController()
+
+        if (conversationMessages.length === 0) {
+          try {
+            const history = await legacyCore.invoke('recent_history', {
+              workspace: 'personal',
+              limit: 6,
+            })
+            if (Array.isArray(history?.items) && conversationMessages.length === 0) {
+              for (const item of history.items) {
+                if (item.role === 'user' || item.role === 'assistant') {
+                  conversationMessages.push({
+                    role: item.role,
+                    content: item.content,
+                  })
+                }
+              }
+            }
+          } catch (histError) {
+            console.warn('[jarvis-core] Histórico persistido prévio não pôde ser carregado:', histError.message)
+          }
+        }
 
         let retrievedMemoryContext = ''
         try {
@@ -1757,5 +1781,6 @@ wss.on('connection', (socket) => {
     closed = true
     deliver?.(null)
     session.close?.()
+    legacyCore.close?.().catch?.(() => {})
   })
 })

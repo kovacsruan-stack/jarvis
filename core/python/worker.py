@@ -19,11 +19,13 @@ sys.path.insert(0, str(ROOT / "src"))
 from jarvis.application.execution_manager import ExecutionManager
 from jarvis.application.orchestrator import ApplicationOrchestrator
 from jarvis.intelligence.intent.classifier import IntentClassifier
+from jarvis.home_assistant import HomeAssistantClient, HomeAssistantError
 from jarvis.memory.database import VALID_WORKSPACES, MemoryManager
 from jarvis.memory.service import MemoryService
 from jarvis.planning.plan_models import PlanDefinition, TaskDefinition
 from jarvis.planning.planner import HierarchicalPlanner
 from jarvis.security.privacy_policy import PrivacyPolicy
+from jarvis.security.windows_credentials import CredentialStoreError, WindowsCredentialStore
 from jarvis.skills.contracts import SkillExecutionContext
 from jarvis.skills.dispatcher import SkillDispatcher
 from jarvis.skills.implementations import (
@@ -32,6 +34,7 @@ from jarvis.skills.implementations import (
     SaveMemorySkill,
     SearchFileSkill,
     SystemInfoSkill,
+    HomeAssistantControlSkill,
 )
 from jarvis.skills.registry import SkillRegistry
 from jarvis.tools_engine.approval_service import ApprovalService
@@ -44,6 +47,7 @@ DATA_DIR = Path(os.environ.get("JARVIS_CORE_DATA_DIR", ROOT / "data")).resolve()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = Path(os.environ.get("JARVIS_CORE_DB_PATH", DATA_DIR / "jarvis_memory.db")).resolve()
 AUDIT_PATH = DATA_DIR / "audit.jsonl"
+HOME_ASSISTANT_CONFIG_PATH = ROOT / "config" / "home_assistant.json"
 MAX_TEXT_LENGTH = 12000
 MAX_PLAN_TASKS = 10
 DEFAULT_WORKSPACE = "personal"
@@ -78,18 +82,47 @@ tool_executor = ToolExecutor(
     registry=ToolRegistry(), policy_engine=policy, approval_service=approvals, audit_log=audit
 )
 memory = MemoryService(manager=manager, default_workspace=DEFAULT_WORKSPACE)
+privacy_policy = PrivacyPolicy()
+
+
+def initialize_home_assistant() -> tuple[HomeAssistantClient | None, dict[str, Any]]:
+    if not HOME_ASSISTANT_CONFIG_PATH.is_file():
+        return None, {"enabled": False, "configured": False, "reason": "CONFIG_NOT_FOUND"}
+    try:
+        config = json.loads(HOME_ASSISTANT_CONFIG_PATH.read_text(encoding="utf-8"))
+        enabled = bool(config.get("enabled", False))
+        if not enabled:
+            return None, {"enabled": False, "configured": False, "reason": "DISABLED"}
+        base_url = config.get("base_url")
+        if not isinstance(base_url, str) or not base_url.strip():
+            raise ValueError("home_assistant.base_url inválida.")
+        base_url = base_url.strip()
+        timeout = float(config.get("timeout_seconds", 5.0))
+        credential_store = WindowsCredentialStore()
+        token = credential_store.get_home_assistant_token()
+        if not token:
+            return None, {"enabled": True, "configured": False, "reason": "CREDENTIAL_MISSING", "base_url": base_url}
+        client = HomeAssistantClient(base_url=base_url, token=token, timeout_seconds=timeout)
+        return client, {"enabled": True, "configured": True, "base_url": base_url}
+    except (OSError, ValueError, TypeError, json.JSONDecodeError, CredentialStoreError) as exc:
+        LOGGER.warning("Home Assistant indisponível na inicialização (%s).", type(exc).__name__)
+        return None, {"enabled": True, "configured": False, "reason": "INITIALIZATION_FAILED"}
+
+
+home_assistant_client, home_assistant_metadata = initialize_home_assistant()
 registry = SkillRegistry()
 registry.register(SystemInfoSkill(tool_executor))
 registry.register(OpenAppSkill(tool_executor))
 registry.register(QueryMemorySkill(memory))
 registry.register(SaveMemorySkill(memory))
 registry.register(SearchFileSkill(tool_executor))
+registry.register(HomeAssistantControlSkill(home_assistant_client))
 dispatcher = SkillDispatcher(registry=registry, policy_engine=policy, approval_service=approvals, audit_log=audit)
 execution = ExecutionManager(dispatcher=dispatcher, memory_manager=manager)
 planner = HierarchicalPlanner(skill_registry=registry, router=None)
 orchestrator = ApplicationOrchestrator(
     router=None, memory_service=memory, intent_classifier=IntentClassifier(),
-    tool_executor=tool_executor, privacy_policy=PrivacyPolicy(),
+    tool_executor=tool_executor, privacy_policy=privacy_policy,
     skill_registry=registry, skill_dispatcher=dispatcher,
     execution_manager=execution, planner=planner, default_workspace=DEFAULT_WORKSPACE,
 )
@@ -112,6 +145,15 @@ def require_workspace(value: Any = DEFAULT_WORKSPACE) -> str:
     return workspace
 
 
+def ensure_cloud_memory_access(workspace: str, content: str = "") -> None:
+    if not privacy_policy.can_route_to_cloud(workspace, content):
+        raise PermissionError(
+            "Este workspace é local-only e não pode ser consultado enquanto o roteador "
+            "do JARVIS ainda permite provedores em nuvem. A consulta foi bloqueada para "
+            "evitar expor dados confidenciais."
+        )
+
+
 def make_context(workspace: str, token: str | None = None,
                  plan_id: str = "direct-memory", task_id: str = "direct-memory") -> SkillExecutionContext:
     return SkillExecutionContext(
@@ -130,20 +172,64 @@ def serialize_skill(result: Any) -> dict[str, Any]:
     }
 
 
+def home_assistant_status() -> dict[str, Any]:
+    status = {
+        "enabled": bool(home_assistant_metadata.get("enabled")),
+        "configured": bool(home_assistant_metadata.get("configured")),
+        "reachable": False,
+    }
+    if not status["enabled"] or home_assistant_client is None:
+        status["reason"] = home_assistant_metadata.get("reason", "NOT_CONFIGURED")
+        return status
+    try:
+        states = home_assistant_client._request("GET", "/api/states")
+        if not isinstance(states, list):
+            raise HomeAssistantError("INVALID_STATES_RESPONSE")
+        lights = [item for item in states if isinstance(item, dict)
+                  and str(item.get("entity_id", "")).startswith("light.")]
+        scenes = [item for item in states if isinstance(item, dict)
+                  and str(item.get("entity_id", "")).startswith("scene.")]
+        status.update({
+            "reachable": True,
+            "light_count": len(lights),
+            "scene_count": len(scenes),
+        })
+    except HomeAssistantError as exc:
+        status["error_code"] = str(exc)
+    return status
+
+
 def memory_search(args: dict[str, Any]) -> dict[str, Any]:
     query = require_text(args.get("query"), "query", 500)
     workspace = require_workspace(args.get("workspace"))
+    ensure_cloud_memory_access(workspace, query)
     category = args.get("category")
     if category is not None:
         category = require_text(category, "category", 40).casefold()
     rows = manager.search_memories(query, category=category, workspace=workspace, limit=10)
-    return {"workspace": workspace, "count": len(rows), "items": rows}
+    safe_rows = [
+        {**row, "value": "[REDACTED_SENSITIVE_CONTENT]"}
+        if manager.contains_sensitive_data(str(row.get("value", "")))
+        else row
+        for row in rows
+    ]
+    return {"workspace": workspace, "count": len(safe_rows), "items": safe_rows}
 
 
 def memory_context(args: dict[str, Any]) -> dict[str, Any]:
     query = require_text(args.get("query"), "query", 2000)
     workspace = require_workspace(args.get("workspace"))
-    return {"workspace": workspace, "context": manager.build_prompt_context(query, workspace=workspace)}
+    ensure_cloud_memory_access(workspace, query)
+    rows = manager.search_memories(query, workspace=workspace, limit=3)
+    safe_rows = []
+    for row in rows:
+        value = str(row.get("value", ""))
+        if manager.contains_sensitive_data(value):
+            continue
+        safe_rows.append(row)
+    lines = [f"Contexto persistente [WORKSPACE: {workspace.upper()}]:"]
+    lines.extend(f"- [{row['category'].upper()}] {row['key']}: {row['value']}" for row in safe_rows)
+    return {"workspace": workspace, "context": "\n".join(lines) if safe_rows else ""}
 
 
 def memory_save(args: dict[str, Any]) -> dict[str, Any]:
@@ -228,6 +314,8 @@ def execute_plan(args: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("task_id duplicado: " + task_id)
         if skill_id not in ALLOWED_SKILLS:
             raise ValueError("Skill não permitida: " + skill_id)
+        if skill_id in {"query_memory", "search_file"}:
+            ensure_cloud_memory_access(workspace, objective)
         if not isinstance(task_input, dict) or len(task_input) > 20:
             raise ValueError("Input inválido ou grande demais.")
         if not isinstance(dependencies, list) or len(dependencies) > MAX_PLAN_TASKS:
@@ -263,7 +351,11 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
     if action == "health":
         return {"status": "ready", "db_path": str(DB_PATH),
                 "schema_version": manager.CURRENT_SCHEMA_VERSION,
-                "workspaces": sorted(VALID_WORKSPACES), "skills": sorted(ALLOWED_SKILLS)}
+                "workspaces": sorted(VALID_WORKSPACES), "skills": sorted(ALLOWED_SKILLS),
+                "home_assistant": {
+                    "enabled": bool(home_assistant_metadata.get("enabled")),
+                    "configured": bool(home_assistant_metadata.get("configured")),
+                }}
     if action == "memory_context":
         return memory_context(args)
     if action == "record_turn":
@@ -282,6 +374,7 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
         return memory_delete(args)
     if action == "recent_history":
         workspace = require_workspace(args.get("workspace"))
+        ensure_cloud_memory_access(workspace)
         limit = max(1, min(int(args.get("limit", 8)), 20))
         with manager._get_connection() as conn:
             rows = conn.execute(
@@ -303,10 +396,30 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
         return run_skill("open_app", {"target": require_text(args.get("target"), "target", 80)},
                          require_workspace(args.get("workspace")))
     if action == "search_file":
+        workspace = require_workspace(args.get("workspace"))
+        ensure_cloud_memory_access(workspace)
         skill_args = {"filename": require_text(args.get("filename"), "filename", 200)}
         if args.get("folder") is not None:
             skill_args["folder"] = require_text(args["folder"], "folder", 500)
-        return run_skill("search_file", skill_args, require_workspace(args.get("workspace")))
+        return run_skill("search_file", skill_args, workspace)
+    if action == "home_assistant_status":
+        return home_assistant_status()
+    if action == "home_assistant_control":
+        if home_assistant_client is None or not home_assistant_client.is_configured:
+            return {"success": False, "error": "HOME_ASSISTANT_NOT_CONFIGURED",
+                    "output": "Home Assistant está habilitado, mas a credencial não está disponível no Windows Credential Manager."}
+        workspace = require_workspace(args.get("workspace"))
+        skill_args = {
+            "action": require_text(args.get("action"), "action", 32),
+            "target": require_text(args.get("target"), "target", 120),
+        }
+        token = args.get("approval_token")
+        if token is not None:
+            token = require_text(token, "approval_token", 64)
+        return serialize_skill(dispatcher.dispatch(
+            "home_assistant_control", skill_args,
+            make_context(workspace, token, "direct-home-assistant", "home-assistant-control"),
+        ))
     if action == "execute_plan":
         return execute_plan(args)
     if action == "approve_plan":

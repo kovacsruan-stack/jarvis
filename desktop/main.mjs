@@ -14,6 +14,11 @@ const isPackaged = app.isPackaged;
 const defaultPort = 5173;
 const bridgePort = 8787;
 const nodeExecutable = process.env.JARVIS_NODE_EXECUTABLE || (process.platform === 'win32' ? 'node.exe' : 'node');
+const bundledPythonExecutable = process.env.JARVIS_PYTHON_EXECUTABLE || (
+  process.platform === 'win32'
+    ? path.join(projectRoot, 'core', 'python', '.runtime', 'python', 'python.exe')
+    : 'python3'
+);
 
 let mainWindow = null;
 let tray = null;
@@ -136,8 +141,7 @@ function sendHologram(payload) {
 }
 
 function startHologramWorker() {
-  const python = process.env.JARVIS_HOLOGRAM_PYTHON
-    || 'C:\\ProgramData\\SentinelX\\workspace\\jarvis\\.venv\\Scripts\\python.exe';
+  const python = process.env.JARVIS_HOLOGRAM_PYTHON || bundledPythonExecutable;
   const worker = path.join(projectRoot, 'desktop', 'hologram_worker.py');
 
   supervisor.spawn('hologram', python, ['-u', worker], {
@@ -264,7 +268,7 @@ function handleVoiceEvent(ev) {
 function startVoiceWorker() {
   const python = process.env.JARVIS_VOICE_PYTHON
     || process.env.JARVIS_HOLOGRAM_PYTHON
-    || 'C:\\ProgramData\\SentinelX\\workspace\\jarvis\\.venv\\Scripts\\python.exe';
+    || bundledPythonExecutable;
   const worker = path.join(projectRoot, 'desktop', 'voice_worker.py');
 
   supervisor.spawn('voice', python, ['-u', worker], {

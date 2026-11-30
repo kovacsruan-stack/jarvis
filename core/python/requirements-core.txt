@@ -4,3 +4,6 @@ psutil>=5.9
 
 # Development/test dependencies (install separately in a development environment):
 # pytest>=8.3,<10
+
+# Home Assistant token access through the current Windows user's Credential Manager:
+pywin32==312; platform_system == "Windows"

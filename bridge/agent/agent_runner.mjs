@@ -3,7 +3,7 @@
 
 import { detectTaskType, selectModelForTask, TASK_TYPES } from './task_router.mjs';
 
-const JARVIS_SYSTEM_PROMPT = `Você é o JARVIS, um assistente de inteligência artificial de elite, multimodal, leal, inteligente e extremamente competente.
+export const JARVIS_SYSTEM_PROMPT = `Você é o JARVIS, um assistente de inteligência artificial de elite, multimodal, leal, inteligente e extremamente competente.
 Você se comunica sempre em português do Brasil (PT-BR), com tom respeitoso, conciso, confiante, elegante e sutilmente perspicaz.
 
 Diretrizes essenciais:

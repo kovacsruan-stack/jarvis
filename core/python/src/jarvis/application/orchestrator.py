@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from jarvis.personality import SYSTEM_PROMPT
-from jarvis.application.execution_manager import ExecutionManager, PlanExecutionSummary
+from jarvis.application.execution_manager import ExecutionManager
 from jarvis.intelligence.intent.classifier import (
     IntentClassification,
     IntentClassifier,
@@ -34,7 +34,6 @@ from jarvis.planning.planner import HierarchicalPlanner
 from jarvis.providers.contracts import ChatMessage, CompletionRequest
 from jarvis.providers.gateway import ProviderError, ProviderRouter
 from jarvis.security.privacy_policy import PrivacyPolicy
-from jarvis.skills.contracts import Skill
 from jarvis.skills.dispatcher import SkillDispatcher
 from jarvis.skills.implementations import (
     OpenAppSkill,
