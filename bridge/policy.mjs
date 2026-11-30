@@ -153,6 +153,17 @@ export function decideTool(name, allowWrites = false) {
     // indicator the user can see for as long as it is live.
     if (server === 'jarvis_eyes') return true
 
+    // Memory writes and plan approvals have their own R2/R3 approval gate in
+    // the migrated Python core. Let the request reach that gate even when the
+    // general write mode is disabled; no mutation occurs without its exact,
+    // single-use, short-lived approval token.
+    if (server === 'jarvis_core') {
+      const coreTool = mcpToolOf(name)
+      if (coreTool === 'save_memory' || coreTool === 'delete_memory' || coreTool === 'approve_plan') {
+        return true
+      }
+    }
+
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {
       return allowWrites

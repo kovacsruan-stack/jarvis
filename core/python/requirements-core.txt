@@ -1,0 +1,6 @@
+# The migrated JARVIS core uses Python standard library modules at runtime.
+# Optional enriched CPU/RAM/disk metrics:
+psutil>=5.9
+
+# Development/test dependencies (install separately in a development environment):
+# pytest>=8.3,<10

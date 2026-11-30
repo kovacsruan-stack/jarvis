@@ -93,10 +93,23 @@ export class ToolRegistry {
       };
     }
 
+    let parsedArgs = args;
+    if (typeof parsedArgs === 'string') {
+      try {
+        parsedArgs = JSON.parse(parsedArgs);
+      } catch (err) {
+        return {
+          isError: true,
+          content: `Erro nos argumentos da ferramenta "${name}": JSON inválido (${err.message}).`
+        };
+      }
+    }
+
     // Validação de política de segurança (ex: permissão de escrita / chrome / filesystem)
     try {
-      const decision = checkToolUse(name, args, { allowWrites: this.allowWrites });
-      if (decision && decision.allowed === false) {
+      const policyName = tool.namespace ? `mcp__${tool.namespace}__${name}` : name;
+      const decision = checkToolUse(policyName, parsedArgs, { allowWrites: this.allowWrites });
+      if (decision?.allow === false) {
         return {
           isError: true,
           content: decision.reason || `Execução da ferramenta "${name}" bloqueada pela política de segurança.`
@@ -111,7 +124,7 @@ export class ToolRegistry {
     }
 
     try {
-      const result = await tool.handler(args);
+      const result = await tool.handler(parsedArgs);
       if (!result) {
         return { isError: false, content: 'Comando executado com sucesso.' };
       }

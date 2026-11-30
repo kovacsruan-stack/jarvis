@@ -1,0 +1,69 @@
+{
+  "$schema": "./integrations.schema.json",
+  "version": 1,
+  "security": {
+    "defaultDeny": true,
+    "riskModel": ["R0", "R1", "R2", "R3", "R4"],
+    "requirePerActionApprovalFor": ["R3", "R4"],
+    "allowAdministrativeTools": false,
+    "allowArbitraryShell": false,
+    "allowAutomaticCodeMerge": false
+  },
+  "windowsAutomation": {
+    "enabled": false,
+    "primary": "windows-mcp-server",
+    "fallback": "flaui-mcp",
+    "specializedWorker": "pywinauto",
+    "allowedToolsets": ["screen", "interaction", "apps"],
+    "allowShell": false,
+    "allowRegistry": false,
+    "allowServices": false,
+    "allowUnrestrictedFilesystem": false,
+    "allowElevation": false
+  },
+  "browser": {
+    "primary": "jarvis-chrome",
+    "fallback": "browser-use",
+    "allowConcurrentDrivers": false,
+    "allowWrites": false
+  },
+  "finance": {
+    "enabled": false,
+    "primary": "actual-budget",
+    "alternative": "firefly-iii",
+    "accessMode": "read-only",
+    "allowTransactionCreation": false,
+    "allowTransfers": false,
+    "supportedImports": ["OFX", "CSV"],
+    "autoSync": false
+  },
+  "memory": {
+    "sourceOfTruth": "legacy-sqlite",
+    "semanticSearch": {
+      "provider": "mem0",
+      "enabled": false
+    },
+    "workspaceIsolation": true,
+    "redactSecrets": true
+  },
+  "selfImprovement": {
+    "productionHarness": "jarvis-agent-runner",
+    "researchHarness": "letta-code",
+    "evaluation": "promptfoo",
+    "enabled": false,
+    "isolatedWorktreeRequired": true,
+    "testsRequired": true,
+    "humanApprovalRequired": true,
+    "automaticMerge": false,
+    "automaticDeployment": false,
+    "allowPolicyModification": false,
+    "allowSecretModification": false
+  },
+  "saas": {
+    "provider": "composio",
+    "enabled": false,
+    "authentication": "oauth",
+    "allowedActions": [],
+    "requirePerActionApproval": true
+  }
+}

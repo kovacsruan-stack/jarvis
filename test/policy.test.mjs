@@ -121,3 +121,13 @@ test('only the built-ins JARVIS uses are offered', () => {
   }
   assert.ok(builtinTools(true).includes('Bash'))
 })
+
+ 
+test('persisted memory mutations enter the exact-approval gate without enabling general writes', () => {
+  assert.equal(decideTool('mcp__jarvis_core__save_memory'), true)
+  assert.equal(decideTool('mcp__jarvis_core__delete_memory'), true)
+  assert.equal(decideTool('mcp__jarvis_core__approve_plan'), true)
+  assert.equal(decideTool('mcp__jarvis_core__execute_plan'), false)
+  assert.equal(decideTool('mcp__jarvis_core__open_app'), false)
+  assert.equal(decideTool('mcp__jarvis_core__execute_plan', true), true)
+})

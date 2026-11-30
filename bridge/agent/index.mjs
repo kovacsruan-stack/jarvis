@@ -12,6 +12,8 @@ import { usageTracker } from './usage_tracker.mjs';
 import { ToolRegistry } from './tools.mjs';
 import { AgentRunner } from './agent_runner.mjs';
 import { FREE_MODELS } from './model_registry.mjs';
+import { financialToolDefinition } from './financial_calculator.mjs';
+import { openAppToolDefinition } from './app_launcher.mjs';
 
 let sharedRouter = null;
 
@@ -49,6 +51,9 @@ export function createAgentRunner({ mcpServers = {}, allowWrites = false } = {})
   if (mcpServers) {
     toolRegistry.registerMcpServers(mcpServers);
   }
+
+  toolRegistry.registerTool(financialToolDefinition.name, financialToolDefinition);
+  toolRegistry.registerTool(openAppToolDefinition.name, openAppToolDefinition);
 
   return new AgentRunner({
     router,

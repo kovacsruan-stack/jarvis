@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://jarvis.local/schemas/integrations.schema.json",
+  "title": "JARVIS Integrations Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "security", "windowsAutomation", "browser", "finance", "memory", "selfImprovement", "saas"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["defaultDeny", "riskModel", "requirePerActionApprovalFor", "allowAdministrativeTools", "allowArbitraryShell", "allowAutomaticCodeMerge"],
+      "properties": {
+        "defaultDeny": { "const": true },
+        "riskModel": { "type": "array", "items": { "enum": ["R0", "R1", "R2", "R3", "R4"] }, "minItems": 5, "maxItems": 5, "uniqueItems": true },
+        "requirePerActionApprovalFor": { "type": "array", "items": { "enum": ["R3", "R4"] }, "minItems": 2, "maxItems": 2, "uniqueItems": true },
+        "allowAdministrativeTools": { "const": false },
+        "allowArbitraryShell": { "const": false },
+        "allowAutomaticCodeMerge": { "const": false }
+      }
+    },
+    "windowsAutomation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "primary", "fallback", "specializedWorker", "allowedToolsets", "allowShell", "allowRegistry", "allowServices", "allowUnrestrictedFilesystem", "allowElevation"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "primary": { "const": "windows-mcp-server" },
+        "fallback": { "const": "flaui-mcp" },
+        "specializedWorker": { "const": "pywinauto" },
+        "allowedToolsets": { "type": "array", "items": { "enum": ["screen", "interaction", "apps"] }, "minItems": 1, "uniqueItems": true },
+        "allowShell": { "const": false },
+        "allowRegistry": { "const": false },
+        "allowServices": { "const": false },
+        "allowUnrestrictedFilesystem": { "const": false },
+        "allowElevation": { "const": false }
+      }
+    },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["primary", "fallback", "allowConcurrentDrivers", "allowWrites"],
+      "properties": {
+        "primary": { "const": "jarvis-chrome" },
+        "fallback": { "const": "browser-use" },
+        "allowConcurrentDrivers": { "const": false },
+        "allowWrites": { "type": "boolean" }
+      }
+    },
+    "finance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "primary", "alternative", "accessMode", "allowTransactionCreation", "allowTransfers", "supportedImports", "autoSync"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "primary": { "const": "actual-budget" },
+        "alternative": { "const": "firefly-iii" },
+        "accessMode": { "enum": ["read-only", "read-write"] },
+        "allowTransactionCreation": { "type": "boolean" },
+        "allowTransfers": { "type": "boolean" },
+        "supportedImports": { "type": "array", "items": { "enum": ["OFX", "CSV"] }, "uniqueItems": true },
+        "autoSync": { "type": "boolean" }
+      },
+      "allOf": [{
+        "if": { "properties": { "accessMode": { "const": "read-only" } } },
+        "then": { "properties": { "allowTransactionCreation": { "const": false }, "allowTransfers": { "const": false } } }
+      }]
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceOfTruth", "semanticSearch", "workspaceIsolation", "redactSecrets"],
+      "properties": {
+        "sourceOfTruth": { "const": "legacy-sqlite" },
+        "semanticSearch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider", "enabled"],
+          "properties": { "provider": { "const": "mem0" }, "enabled": { "type": "boolean" } }
+        },
+        "workspaceIsolation": { "const": true },
+        "redactSecrets": { "const": true }
+      }
+    },
+    "selfImprovement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["productionHarness", "researchHarness", "evaluation", "enabled", "isolatedWorktreeRequired", "testsRequired", "humanApprovalRequired", "automaticMerge", "automaticDeployment", "allowPolicyModification", "allowSecretModification"],
+      "properties": {
+        "productionHarness": { "const": "jarvis-agent-runner" },
+        "researchHarness": { "const": "letta-code" },
+        "evaluation": { "const": "promptfoo" },
+        "enabled": { "type": "boolean" },
+        "isolatedWorktreeRequired": { "const": true },
+        "testsRequired": { "const": true },
+        "humanApprovalRequired": { "const": true },
+        "automaticMerge": { "const": false },
+        "automaticDeployment": { "const": false },
+        "allowPolicyModification": { "const": false },
+        "allowSecretModification": { "const": false }
+      }
+    },
+    "saas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "enabled", "authentication", "allowedActions", "requirePerActionApproval"],
+      "properties": {
+        "provider": { "const": "composio" },
+        "enabled": { "type": "boolean" },
+        "authentication": { "const": "oauth" },
+        "allowedActions": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "requirePerActionApproval": { "const": true }
+      }
+    }
+  }
+}

@@ -49,18 +49,38 @@ export class OllamaProvider extends LLMProvider {
       if (msg.role === 'tool') {
         formatted.push({
           role: 'tool',
-          content: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)
+          content: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
         });
       } else if (msg.role === 'assistant') {
+        let tool_calls;
+        if (msg.tool_calls && Array.isArray(msg.tool_calls)) {
+          tool_calls = msg.tool_calls.map((tc) => {
+            let args = tc.function?.arguments ?? tc.arguments ?? {};
+            if (typeof args === 'string') {
+              try {
+                args = JSON.parse(args);
+              } catch {
+                args = {};
+              }
+            }
+            return {
+              type: 'function',
+              function: {
+                name: tc.function?.name || tc.name,
+                arguments: args && typeof args === 'object' ? args : {},
+              },
+            };
+          });
+        }
         formatted.push({
           role: 'assistant',
           content: msg.content || '',
-          tool_calls: msg.tool_calls || undefined
+          tool_calls,
         });
       } else {
         formatted.push({
           role: msg.role || 'user',
-          content: msg.content
+          content: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
         });
       }
     }
@@ -72,14 +92,21 @@ export class OllamaProvider extends LLMProvider {
    */
   _formatTools(tools) {
     if (!tools || tools.length === 0) return undefined;
-    return tools.map(t => ({
-      type: 'function',
-      function: {
-        name: t.name,
-        description: t.description || '',
-        parameters: t.parameters || { type: 'object', properties: {} }
-      }
-    }));
+    return tools.map((t) => {
+      const parameters = t.parameters
+        ? JSON.parse(JSON.stringify(t.parameters))
+        : { type: 'object', properties: {} };
+      delete parameters.$schema;
+
+      return {
+        type: 'function',
+        function: {
+          name: t.name,
+          description: t.description ? t.description.slice(0, 1024) : '',
+          parameters,
+        },
+      };
+    });
   }
 
   /**
@@ -158,10 +185,18 @@ export class OllamaProvider extends LLMProvider {
 
               if (msg.tool_calls && Array.isArray(msg.tool_calls)) {
                 for (const tc of msg.tool_calls) {
+                  let args = tc.function?.arguments || {};
+                  if (typeof args === 'string') {
+                    try {
+                      args = JSON.parse(args);
+                    } catch {
+                      args = {};
+                    }
+                  }
                   pendingToolCalls.push({
                     id: `call_${Date.now()}_${pendingToolCalls.length}`,
                     name: tc.function?.name,
-                    arguments: tc.function?.arguments || {}
+                    arguments: args,
                   });
                 }
               }

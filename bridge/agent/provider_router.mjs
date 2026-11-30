@@ -1,8 +1,23 @@
-// Roteador de provedores gratuitos com fallback, circuit breaker e timeout de primeiro token.
+// Roteador de provedores gratuitos com fallback, circuit breaker e timeout inteligente por modelo.
 
 import { CircuitBreaker } from './circuit_breaker.mjs';
 import { usageTracker } from './usage_tracker.mjs';
 import { assertFreeOnly } from './model_registry.mjs';
+
+const MODEL_SPECIFIC_TIMEOUTS = Object.freeze({
+  'qwen2.5-coder:3b': 60_000,
+  'qwen3:1.7b': 35_000,
+  'openrouter/free': 20_000,
+  'gemini-3.8-flash': 15_000,
+  'llama-3.3-70b-versatile': 15_000,
+});
+
+const PROVIDER_DEFAULT_TIMEOUTS = Object.freeze({
+  ollama: 35_000,
+  openrouter: 20_000,
+  gemini: 15_000,
+  groq: 15_000,
+});
 
 export class ProviderRouter {
   constructor(options = {}) {
@@ -10,8 +25,9 @@ export class ProviderRouter {
     this.usageTracker = options.usageTracker || usageTracker;
     this.providers = new Map();
     this.fallbackOrder = options.fallbackOrder || ['gemini', 'openrouter', 'ollama'];
-    this.firstChunkTimeoutMs = Number.isInteger(options.firstChunkTimeoutMs)
-      && options.firstChunkTimeoutMs >= 25
+    this.customTimeouts = options.timeouts || {};
+    this.explicitFirstChunkTimeoutMs = options.firstChunkTimeoutMs;
+    this.firstChunkTimeoutMs = Number.isInteger(options.firstChunkTimeoutMs) && options.firstChunkTimeoutMs >= 25
       ? options.firstChunkTimeoutMs
       : 12000;
 
@@ -34,13 +50,66 @@ export class ProviderRouter {
     return this.providers.get(name);
   }
 
-  getStatus() {
+  getTimeoutFor(providerName, modelName) {
+    if (Number.isInteger(this.explicitFirstChunkTimeoutMs) && this.explicitFirstChunkTimeoutMs >= 25) {
+      return this.explicitFirstChunkTimeoutMs;
+    }
+    if (modelName && this.customTimeouts[modelName]) {
+      return this.customTimeouts[modelName];
+    }
+    if (providerName && this.customTimeouts[providerName]) {
+      return this.customTimeouts[providerName];
+    }
+    if (modelName && MODEL_SPECIFIC_TIMEOUTS[modelName]) {
+      return MODEL_SPECIFIC_TIMEOUTS[modelName];
+    }
+    const provider = this.providers.get(providerName);
+    if (provider && Number.isInteger(provider.firstChunkTimeoutMs) && provider.firstChunkTimeoutMs >= 25) {
+      return provider.firstChunkTimeoutMs;
+    }
+    if (providerName && PROVIDER_DEFAULT_TIMEOUTS[providerName]) {
+      return PROVIDER_DEFAULT_TIMEOUTS[providerName];
+    }
+    return 15_000;
+  }
+
+  async getStatus() {
+    const status = {};
+    for (const [name, provider] of this.providers.entries()) {
+      const circuit = this.circuitBreaker.getState(name);
+      let isAvail = false;
+      try {
+        isAvail = typeof provider.isAvailable === 'function'
+          ? await provider.isAvailable()
+          : false;
+      } catch {
+        isAvail = false;
+      }
+
+      status[name] = {
+        name,
+        available: Boolean(isAvail),
+        defaultModel: provider.defaultModel,
+        circuitState: circuit.state,
+        failures: circuit.failures,
+        isThrottled: circuit.state === 'OPEN',
+      };
+    }
+
+    return {
+      providers: status,
+      fallbackOrder: this.fallbackOrder,
+      usage: this.usageTracker.getSummary(),
+    };
+  }
+
+  getStatusSync() {
     const status = {};
     for (const [name, provider] of this.providers.entries()) {
       const circuit = this.circuitBreaker.getState(name);
       status[name] = {
         name,
-        available: typeof provider.isAvailable === 'function' ? provider.isAvailable() : false,
+        available: circuit.state !== 'OPEN',
         defaultModel: provider.defaultModel,
         circuitState: circuit.state,
         failures: circuit.failures,
@@ -117,9 +186,7 @@ export class ProviderRouter {
       }
       signal?.addEventListener('abort', forwardCallerAbort, { once: true });
 
-      const firstChunkTimeoutMs = Number.isInteger(provider.firstChunkTimeoutMs) && provider.firstChunkTimeoutMs >= 25
-        ? provider.firstChunkTimeoutMs
-        : this.firstChunkTimeoutMs;
+      const firstChunkTimeoutMs = this.getTimeoutFor(providerName, targetModel);
       let firstChunkTimer = setTimeout(() => {
         const timeoutError = new Error(
           'Provedor ' + providerName + ' não enviou o primeiro token em ' + firstChunkTimeoutMs + ' ms.',
@@ -129,6 +196,7 @@ export class ProviderRouter {
       }, firstChunkTimeoutMs);
 
       let hasYielded = false;
+      let firstTokenDurationMs = 0;
       let estimatedTokens = 0;
 
       try {
@@ -147,10 +215,13 @@ export class ProviderRouter {
 
           if (!hasYielded) {
             hasYielded = true;
+            firstTokenDurationMs = Date.now() - startedAt;
             clearTimeout(firstChunkTimer);
             firstChunkTimer = null;
             this.circuitBreaker.recordSuccess(providerName);
-            console.info('[ProviderRouter] Resposta iniciada via ' + providerName + '/' + targetModel);
+            console.info(
+              `[ProviderRouter] Resposta iniciada via ${providerName}/${targetModel} (ttfb: ${firstTokenDurationMs}ms)`,
+            );
           }
 
           if (chunk.type === 'text_delta') {
@@ -161,6 +232,7 @@ export class ProviderRouter {
             ...chunk,
             provider: providerName,
             model: targetModel,
+            ttfbMs: firstTokenDurationMs,
           };
         }
 
@@ -168,11 +240,16 @@ export class ProviderRouter {
           throw new Error('O provedor encerrou o stream sem emitir uma resposta.');
         }
 
+        const totalDurationMs = Date.now() - startedAt;
+        console.info(
+          `[ProviderRouter] [metrics] Concluído: provider=${providerName} model=${targetModel} ttfb=${firstTokenDurationMs}ms total=${totalDurationMs}ms tokens=${estimatedTokens}`,
+        );
+
         this.usageTracker.recordSuccess({
           provider: providerName,
           model: targetModel,
           tokens: estimatedTokens,
-          durationMs: Date.now() - startedAt,
+          durationMs: totalDurationMs,
         });
 
         return;

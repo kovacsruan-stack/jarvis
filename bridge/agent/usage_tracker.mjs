@@ -8,6 +8,7 @@
 export class UsageTracker {
   constructor() {
     this.records = new Map(); // provider -> stats
+    this.recent = [];
   }
 
   _getRecord(provider) {
@@ -25,15 +26,17 @@ export class UsageTracker {
     return this.records.get(provider);
   }
 
-  recordSuccess({ provider, model: _model, tokens = 0, durationMs = 0 }) {
+  recordSuccess({ provider, model = null, tokens = 0, durationMs = 0 }) {
     const r = this._getRecord(provider);
     r.totalRequests += 1;
     r.successfulRequests += 1;
     r.totalTokens += Math.max(0, tokens);
     r.totalDurationMs += Math.max(0, durationMs);
+    this.recent.unshift({ provider, model, tokens, durationMs, success: true, timestamp: Date.now() });
+    if (this.recent.length > 50) this.recent.pop();
   }
 
-  recordFailure({ provider, model: _model, error = null, isRateLimit = false, durationMs = 0 }) {
+  recordFailure({ provider, model = null, error = null, isRateLimit = false, durationMs = 0 }) {
     const r = this._getRecord(provider);
     r.totalRequests += 1;
     r.failedRequests += 1;
@@ -46,6 +49,15 @@ export class UsageTracker {
         r.rateLimitedRequests += 1;
       }
     }
+    this.recent.unshift({
+      provider,
+      model,
+      error: error instanceof Error ? error.message : String(error),
+      durationMs,
+      success: false,
+      timestamp: Date.now(),
+    });
+    if (this.recent.length > 50) this.recent.pop();
   }
 
   recordTurn({ provider, success, durationMs = 0, tokens = 0, error = null }) {
@@ -102,7 +114,8 @@ export class UsageTracker {
       tokens: {
         total: tokens
       },
-      byProvider: this.getStats()
+      byProvider: this.getStats(),
+      recent: [...this.recent]
     };
   }
 }

@@ -377,3 +377,35 @@ MIT.
 The boot sound and any tracks in `public/audio/` ship with the project for the
 demo. If you go on to monetise something built on this, clearing the rights to
 that audio is your responsibility.
+
+---
+
+## Integrações externas e evolução
+
+O plano de integração dos projetos de automação Windows, finanças, memória,
+navegador, SaaS e avaliação está documentado em
+[docs/integrations/INTEGRATION_CATALOG.md](docs/integrations/INTEGRATION_CATALOG.md).
+
+A configuração de referência está em
+[config/integrations.example.json](config/integrations.example.json). O formato é definido em [config/integrations.schema.json](config/integrations.schema.json). Os
+provedores externos começam desativados e com permissões restritas. Consulte o
+catálogo antes de instalar ou habilitar qualquer integração.
+
+ 
+## Núcleo persistente consolidado
+
+O JARVIS Desktop agora incorpora o núcleo de orquestração do projeto legado em
+`core/python`, executado como worker Python gerenciado pela bridge Electron/Node.
+O app Electron, a voz, o holograma, o Chrome MCP e o roteador multiprovedor
+permanecem como a aplicação principal.
+
+O núcleo consolidado fornece memória SQLite persistente, workspaces, histórico,
+classificador de intenções, skills tipadas, política R0–R4, aprovações de uso
+único, auditoria sanitizada, Planner/DAG e ExecutionManager com persistência e
+recuperação segura. A integração MCP está em `bridge/legacy-core.mjs`.
+
+O banco migrado fica em `core/python/data/jarvis_memory.db`. Para detalhes do
+protocolo e execução, consulte `core/python/README.md`. O repositório antigo
+continua preservado como arquivo de recuperação até que o runtime Python
+compartilhado tenha sido reacomodado fora dele; ele não é o ponto de entrada do
+aplicativo consolidado.

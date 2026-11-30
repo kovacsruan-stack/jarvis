@@ -1,0 +1,884 @@
+"""Módulo de Memória Inteligente e Persistente do JARVIS 2.0 usando SQLite e FTS5.
+
+Suporta:
+- Esquema versionado com migrações automáticas (v1 -> v2)
+- Modo WAL e transações seguras
+- Busca semântica rápida via SQLite FTS5 (com fallback resiliente para LIKE)
+- Isolamento estrito por Workspaces (personal, ads, development, treinador_ruan, studio_rk)
+- Memória permanente e transitória (com expiração)
+- Armazenamento de preferências, projetos, fatos e tarefas
+- Histórico contextual de conversas
+- Filtro estrito de privacidade (rejeição de senhas/tokens/segredos/CPFs)
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import logging
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+LOGGER = logging.getLogger(__name__)
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parents[3] / "data" / "jarvis_memory.db"
+
+# Workspaces oficiais do JARVIS 2.0
+VALID_WORKSPACES = frozenset({
+    "personal",
+    "ads",
+    "development",
+    "treinador_ruan",
+    "studio_rk",
+})
+
+# Padrões sensíveis que NUNCA devem ser armazenados em texto plano
+SENSITIVE_PATTERNS = (
+    re.compile(r"\b(?:senha|password|passwd|pwd)\s*(?:[:=]|é|eh|e\b)\s*\S+", re.IGNORECASE),
+    re.compile(r"\b(?:api[_-]?key|secret|token|bearer)\s*(?:[:=]|é|eh|e\b)?\s*\S+", re.IGNORECASE),
+    re.compile(r"\b(?:sk-[a-zA-Z0-9]{20,}|ghp_[a-zA-Z0-9]{20,})\b", re.IGNORECASE),
+    re.compile(r"\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b"),  # Cartão de crédito
+    re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"),  # CPF
+)
+
+
+class InvalidWorkspaceError(ValueError):
+    """Lançada quando um workspace fornecido não está presente na allowlist oficial."""
+    pass
+
+
+class MemoryManager:
+    CURRENT_SCHEMA_VERSION = 5
+
+    def __init__(self, db_path: Path | None = None) -> None:
+        self.db_path = db_path or DEFAULT_DB_PATH
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._fts5_available = False
+        self._init_database()
+
+    def _get_connection(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA busy_timeout=5000;")
+        except Exception as e:
+            LOGGER.debug("Não foi possível habilitar WAL ou busy_timeout: %s", e)
+        return conn
+
+    def _init_database(self) -> None:
+        """Cria e migra o esquema do banco de dados SQLite de forma idempotente e segura."""
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                )
+                """
+            )
+            cur.execute("SELECT MAX(version) FROM schema_migrations")
+            row = cur.fetchone()
+            current_version = row[0] if (row and row[0] is not None) else 0
+
+            # Migração v1 (baseline)
+            if current_version < 1:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS memories (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        category TEXT NOT NULL,
+                        key TEXT UNIQUE NOT NULL,
+                        value TEXT NOT NULL,
+                        confidence REAL DEFAULT 1.0,
+                        is_permanent INTEGER DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        expires_at TEXT
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS conversation_turns (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        session_id TEXT NOT NULL,
+                        role TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        timestamp TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS user_profile (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (1, ?)",
+                    (datetime.datetime.now().isoformat(),),
+                )
+                conn.commit()
+                LOGGER.info("Esquema SQLite v1 inicializado.")
+
+            # Migração v2 (Sprint 2: Workspaces, is_explicit, FTS5)
+            if current_version < 2:
+                # Adiciona workspace e is_explicit à tabela memories se não existirem
+                cur.execute("PRAGMA table_info(memories)")
+                cols = {c["name"] for c in cur.fetchall()}
+                if "workspace" not in cols:
+                    cur.execute("ALTER TABLE memories ADD COLUMN workspace TEXT DEFAULT 'personal'")
+                if "is_explicit" not in cols:
+                    cur.execute("ALTER TABLE memories ADD COLUMN is_explicit INTEGER DEFAULT 1")
+
+                # Adiciona workspace a conversation_turns
+                cur.execute("PRAGMA table_info(conversation_turns)")
+                turn_cols = {c["name"] for c in cur.fetchall()}
+                if "workspace" not in turn_cols:
+                    cur.execute("ALTER TABLE conversation_turns ADD COLUMN workspace TEXT DEFAULT 'personal'")
+
+                # Tenta criar tabela virtual FTS5 para busca textual ultra-rápida
+                try:
+                    cur.execute(
+                        """
+                        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+                            key,
+                            value,
+                            category,
+                            workspace,
+                            content=memories,
+                            content_rowid=id
+                        )
+                        """
+                    )
+                    # Gatilhos para manter FTS5 em sincronia atômica
+                    cur.execute(
+                        """
+                        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+                            INSERT INTO memories_fts(rowid, key, value, category, workspace)
+                            VALUES (new.id, new.key, new.value, new.category, new.workspace);
+                        END;
+                        """
+                    )
+                    cur.execute(
+                        """
+                        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+                            INSERT INTO memories_fts(memories_fts, rowid, key, value, category, workspace)
+                            VALUES ('delete', old.id, old.key, old.value, old.category, old.workspace);
+                        END;
+                        """
+                    )
+                    cur.execute(
+                        """
+                        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
+                            INSERT INTO memories_fts(memories_fts, rowid, key, value, category, workspace)
+                            VALUES ('delete', old.id, old.key, old.value, old.category, old.workspace);
+                            INSERT INTO memories_fts(rowid, key, value, category, workspace)
+                            VALUES (new.id, new.key, new.value, new.category, new.workspace);
+                        END;
+                        """
+                    )
+                    # Sincroniza dados já existentes
+                    cur.execute(
+                        """
+                        INSERT OR IGNORE INTO memories_fts(rowid, key, value, category, workspace)
+                        SELECT id, key, value, category, coalesce(workspace, 'personal') FROM memories;
+                        """
+                    )
+                    self._fts5_available = True
+                    LOGGER.info("FTS5 habilitado com sucesso no SQLite.")
+                except Exception as e:
+                    LOGGER.warning("FTS5 não disponível no SQLite; usando fallback LIKE: %s", e)
+                    self._fts5_available = False
+
+                cur.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?)",
+                    (datetime.datetime.now().isoformat(),),
+                )
+                conn.commit()
+                LOGGER.info("Migração v2 (Workspaces e FTS5) aplicada com sucesso.")
+
+            # Migração v3 (Sprint 3: Planos, Tarefas DAG, Eventos e Idempotência)
+            if current_version < 3:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS plans (
+                        plan_id TEXT PRIMARY KEY,
+                        session_id TEXT NOT NULL,
+                        correlation_id TEXT NOT NULL,
+                        workspace TEXT NOT NULL,
+                        objective TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        execution_policy TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS plan_tasks (
+                        task_id TEXT NOT NULL,
+                        plan_id TEXT NOT NULL,
+                        skill_id TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        input_json TEXT NOT NULL,
+                        dependencies_json TEXT NOT NULL,
+                        risk_level TEXT NOT NULL,
+                        requires_approval INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        attempts INTEGER NOT NULL,
+                        max_attempts INTEGER NOT NULL,
+                        result_json TEXT,
+                        output TEXT,
+                        error TEXT,
+                        idempotency_key TEXT,
+                        confirmation_token TEXT,
+                        PRIMARY KEY (plan_id, task_id)
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS plan_execution_events (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        plan_id TEXT NOT NULL,
+                        task_id TEXT,
+                        event_type TEXT NOT NULL,
+                        payload_json TEXT,
+                        timestamp TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS idempotency_records (
+                        idempotency_key TEXT PRIMARY KEY,
+                        plan_id TEXT NOT NULL,
+                        task_id TEXT NOT NULL,
+                        result_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (3, ?)",
+                    (datetime.datetime.now().isoformat(),),
+                )
+                conn.commit()
+                LOGGER.info("Migração v3 (Planos e Tarefas DAG) aplicada com sucesso.")
+
+            # Migra????o v4: isolamento real de chaves de mem??ria por workspace.
+            if current_version < 4:
+                cur.execute("DROP TRIGGER IF EXISTS memories_ai")
+                cur.execute("DROP TRIGGER IF EXISTS memories_ad")
+                cur.execute("DROP TRIGGER IF EXISTS memories_au")
+                cur.execute("DROP TABLE IF EXISTS memories_fts")
+                cur.execute("DROP TABLE IF EXISTS memories_v4")
+                cur.execute(
+                    """
+                    CREATE TABLE memories_v4 (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        category TEXT NOT NULL,
+                        key TEXT NOT NULL,
+                        value TEXT NOT NULL,
+                        confidence REAL DEFAULT 1.0,
+                        is_permanent INTEGER DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        expires_at TEXT,
+                        workspace TEXT NOT NULL DEFAULT 'personal',
+                        is_explicit INTEGER DEFAULT 1,
+                        UNIQUE(workspace, key)
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    INSERT INTO memories_v4 (
+                        id, category, key, value, confidence, is_permanent,
+                        created_at, updated_at, expires_at, workspace, is_explicit
+                    )
+                    SELECT
+                        id, category, key, value, confidence, is_permanent,
+                        created_at, updated_at, expires_at,
+                        COALESCE(workspace, 'personal'), COALESCE(is_explicit, 1)
+                    FROM memories
+                    """
+                )
+                cur.execute("DROP TABLE memories")
+                cur.execute("ALTER TABLE memories_v4 RENAME TO memories")
+                cur.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_memories_workspace_updated "
+                    "ON memories(workspace, updated_at DESC)"
+                )
+                cur.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_conversation_workspace_session "
+                    "ON conversation_turns(workspace, session_id, id DESC)"
+                )
+
+                try:
+                    cur.execute(
+                        """
+                        CREATE VIRTUAL TABLE memories_fts USING fts5(
+                            key, value, category, workspace,
+                            content=memories, content_rowid=id
+                        )
+                        """
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO memories_fts(rowid, key, value, category, workspace)
+                        SELECT id, key, value, category, workspace FROM memories
+                        """
+                    )
+                    cur.execute(
+                        """
+                        CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+                            INSERT INTO memories_fts(rowid, key, value, category, workspace)
+                            VALUES (new.id, new.key, new.value, new.category, new.workspace);
+                        END
+                        """
+                    )
+                    cur.execute(
+                        """
+                        CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+                            INSERT INTO memories_fts(memories_fts, rowid, key, value, category, workspace)
+                            VALUES ('delete', old.id, old.key, old.value, old.category, old.workspace);
+                        END
+                        """
+                    )
+                    cur.execute(
+                        """
+                        CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
+                            INSERT INTO memories_fts(memories_fts, rowid, key, value, category, workspace)
+                            VALUES ('delete', old.id, old.key, old.value, old.category, old.workspace);
+                            INSERT INTO memories_fts(rowid, key, value, category, workspace)
+                            VALUES (new.id, new.key, new.value, new.category, new.workspace);
+                        END
+                        """
+                    )
+                    self._fts5_available = True
+                except sqlite3.OperationalError as exc:
+                    self._fts5_available = False
+                    LOGGER.warning("FTS5 indispon??vel durante migra????o v4; busca LIKE ser?? utilizada: %s", exc)
+
+                cur.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?)",
+                    (datetime.datetime.now().isoformat(),),
+                )
+                conn.commit()
+                LOGGER.info("Migra????o v4 aplicada: mem??rias isoladas por workspace.")
+
+            # Migra????o v5: remove tokens de aprova????o persistidos por vers??es anteriores.
+            if current_version < 5:
+                cur.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+                existing_tables = {row["name"] for row in cur.fetchall()}
+                if "plan_tasks" in existing_tables:
+                    cur.execute("UPDATE plan_tasks SET confirmation_token = NULL")
+                if "plan_execution_events" in existing_tables:
+                    cur.execute(
+                        """UPDATE plan_execution_events
+                           SET payload_json = '{"approval_required": true}'
+                           WHERE event_type = 'task_waiting_approval'"""
+                    )
+                cur.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (5, ?)",
+                    (datetime.datetime.now().isoformat(),),
+                )
+                conn.commit()
+                LOGGER.info("Migra????o v5 aplicada: tokens antigos de aprova????o removidos do SQLite.")
+
+            # Verifica disponibilidade do FTS5
+            try:
+                cur.execute("SELECT 1 FROM memories_fts LIMIT 1")
+                self._fts5_available = True
+            except Exception:
+                self._fts5_available = False
+
+    @staticmethod
+    def contains_sensitive_data(text: str) -> bool:
+        """Detecta chaves de API, senhas, tokens, cartões ou credenciais no texto."""
+        for pattern in SENSITIVE_PATTERNS:
+            if pattern.search(text):
+                return True
+        return False
+
+    @classmethod
+    def validate_workspace(cls, ws: str | None, allow_default: bool = False) -> str:
+        """Valida se o workspace é autorizado. Rejeita fallbacks silenciosos para valores inválidos explícitos."""
+        if ws is None or ws == "":
+            if allow_default:
+                return "personal"
+            raise InvalidWorkspaceError("Workspace não especificado.")
+        clean = ws.strip().lower()
+        if clean in VALID_WORKSPACES:
+            return clean
+        raise InvalidWorkspaceError(f"Workspace '{ws}' inválido. Workspaces autorizados: {sorted(VALID_WORKSPACES)}")
+
+    @classmethod
+    def normalize_workspace(cls, ws: str | None) -> str:
+        """Compatibilidade defensiva: se ausente/None retorna 'personal'; se fornecido e inválido, lança erro."""
+        if not ws:
+            return "personal"
+        return cls.validate_workspace(ws, allow_default=True)
+
+    def remember(
+        self,
+        key: str,
+        value: str,
+        category: str = "fact",
+        workspace: str = "personal",
+        is_permanent: bool = True,
+        is_explicit: bool = True,
+        expires_days: int | None = None,
+    ) -> bool:
+        """Armazena ou atualiza uma memória vinculada a um workspace, aplicando filtro de segurança."""
+        clean_key = key.strip().lower()
+        clean_val = value.strip()
+        ws = self.normalize_workspace(workspace)
+
+        if not clean_key or not clean_val:
+            return False
+
+        if self.contains_sensitive_data(clean_val) or self.contains_sensitive_data(clean_key):
+            LOGGER.warning("Tentativa de gravar dado sensível (senha/chave/segredo) bloqueada pela política de privacidade.")
+            return False
+
+        now = datetime.datetime.now().isoformat()
+        expires_at = None
+        if expires_days and expires_days > 0:
+            expires_at = (datetime.datetime.now() + datetime.timedelta(days=expires_days)).isoformat()
+
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO memories (category, key, value, workspace, confidence, is_permanent, is_explicit, created_at, updated_at, expires_at)
+                VALUES (?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?)
+                ON CONFLICT(workspace, key) DO UPDATE SET
+                    value = excluded.value,
+                    category = excluded.category,
+                    workspace = excluded.workspace,
+                    is_permanent = excluded.is_permanent,
+                    is_explicit = excluded.is_explicit,
+                    updated_at = excluded.updated_at,
+                    expires_at = excluded.expires_at
+                """,
+                (
+                    category,
+                    clean_key,
+                    clean_val,
+                    ws,
+                    1 if is_permanent else 0,
+                    1 if is_explicit else 0,
+                    now,
+                    now,
+                    expires_at,
+                ),
+            )
+            conn.commit()
+            LOGGER.info("Memória salva com sucesso: [%s] ws=%s %s", category, ws, clean_key)
+            return True
+
+    def recall(self, key: str, workspace: str | None = "personal") -> str | None:
+        """Retrieve an exact memory only from the requested workspace."""
+        clean_key = key.strip().lower()
+        ws = self.normalize_workspace(workspace)
+        now = datetime.datetime.now().isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """SELECT value FROM memories
+                   WHERE key = ? AND workspace = ?
+                     AND (expires_at IS NULL OR expires_at > ?)""",
+                (clean_key, ws, now),
+            )
+            row = cur.fetchone()
+            return str(row["value"]) if row else None
+
+    def search_memories(
+        self,
+        query: str,
+        category: str | None = None,
+        workspace: str = "personal",
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Pesquisa memórias no workspace selecionado usando FTS5 quando disponível ou LIKE."""
+        terms = [t.strip().lower() for t in query.split() if len(t.strip()) >= 2]
+        if not terms:
+            return []
+
+        ws = self.normalize_workspace(workspace)
+        now = datetime.datetime.now().isoformat()
+
+        # 1. Tenta consulta via FTS5
+        if self._fts5_available:
+            try:
+                fts_query = " OR ".join(f'"{t}"*' for t in terms)
+                sql = """
+                    SELECT m.category, m.key, m.value, m.workspace, m.updated_at
+                    FROM memories_fts f
+                    JOIN memories m ON f.rowid = m.id
+                    WHERE memories_fts MATCH ?
+                      AND m.workspace = ?
+                      AND (m.expires_at IS NULL OR m.expires_at > ?)
+                """
+                params: list[Any] = [fts_query, ws, now]
+                if category:
+                    sql += " AND m.category = ?"
+                    params.append(category)
+
+                sql += " LIMIT ?"
+                params.append(limit)
+
+                with self._get_connection() as conn:
+                    cur = conn.cursor()
+                    cur.execute(sql, params)
+                    rows = cur.fetchall()
+                    if rows:
+                        return [
+                            {
+                                "category": r["category"],
+                                "key": r["key"],
+                                "value": r["value"],
+                                "workspace": r["workspace"],
+                                "score": 1.0,
+                            }
+                            for r in rows
+                        ]
+            except Exception as e:
+                LOGGER.debug("Erro na busca FTS5, executando fallback: %s", e)
+
+        # 2. Fallback resiliente via LIKE e contagem de termos
+        sql = """
+            SELECT category, key, value, workspace, updated_at
+            FROM memories
+            WHERE (expires_at IS NULL OR expires_at > ?)
+              AND workspace = ?
+        """
+        params = [now, ws]
+        if category:
+            sql += " AND category = ?"
+            params.append(category)
+
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+
+        matched = []
+        for row in rows:
+            text_corpus = f"{row['key']} {row['value']}".lower()
+            score = sum(1 for term in terms if term in text_corpus)
+            if score > 0:
+                matched.append({
+                    "category": row["category"],
+                    "key": row["key"],
+                    "value": row["value"],
+                    "workspace": row["workspace"],
+                    "score": score,
+                })
+
+        matched.sort(key=lambda x: x["score"], reverse=True)
+        return matched[:limit]
+
+    def list_memories(
+        self,
+        category: str | None = None,
+        workspace: str = "personal",
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Lista memórias gravadas dentro de um workspace."""
+        ws = self.normalize_workspace(workspace)
+        now = datetime.datetime.now().isoformat()
+        sql = """
+            SELECT id, category, key, value, workspace, is_explicit, updated_at
+            FROM memories
+            WHERE workspace = ? AND (expires_at IS NULL OR expires_at > ?)
+        """
+        params: list[Any] = [ws, now]
+        if category:
+            sql += " AND category = ?"
+            params.append(category)
+        sql += " ORDER BY updated_at DESC LIMIT ?"
+        params.append(limit)
+
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, params)
+            return [dict(r) for r in cur.fetchall()]
+
+    def forget(self, key: str, workspace: str | None = "personal") -> bool:
+        """Delete a memory only from the requested workspace."""
+        clean_key = key.strip().lower()
+        ws = self.normalize_workspace(workspace)
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "DELETE FROM memories WHERE key = ? AND workspace = ?",
+                (clean_key, ws),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def record_turn(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        workspace: str = "personal",
+    ) -> None:
+        """Registra uma fala na conversa atual associada ao workspace."""
+        ws = self.normalize_workspace(workspace)
+        if role not in {"user", "assistant", "system"}:
+            raise ValueError("Invalid conversation role.")
+        clean_content = content.strip()
+        if self.contains_sensitive_data(clean_content):
+            LOGGER.warning("Sensitive conversation content redacted before persistence.")
+            clean_content = "[REDACTED_SENSITIVE_CONTENT]"
+        now = datetime.datetime.now().isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO conversation_turns (session_id, role, content, workspace, timestamp)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (session_id, role, clean_content, ws, now),
+            )
+            conn.commit()
+
+    def get_recent_turns(
+        self,
+        session_id: str,
+        limit: int = 6,
+        workspace: str | None = "personal",
+    ) -> list[dict[str, str]]:
+        """Return recent turns strictly scoped to one workspace and redact legacy secrets."""
+        ws = self.normalize_workspace(workspace)
+        safe_limit = max(1, min(int(limit), 100))
+        sql = """
+            SELECT role, content
+            FROM conversation_turns
+            WHERE session_id = ? AND workspace = ?
+            ORDER BY id DESC LIMIT ?
+        """
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, (session_id, ws, safe_limit))
+            rows = cur.fetchall()
+            result: list[dict[str, str]] = []
+            for row in reversed(rows):
+                content = row["content"]
+                if self.contains_sensitive_data(content):
+                    content = "[REDACTED_SENSITIVE_CONTENT]"
+                result.append({"role": row["role"], "content": content})
+            return result
+
+    def build_prompt_context(self, user_query: str, workspace: str = "personal") -> str:
+        """Constrói sumário de memórias relevantes isoladas pelo workspace selecionado."""
+        ws = self.normalize_workspace(workspace)
+        matches = self.search_memories(user_query, workspace=ws, limit=3)
+        if not matches:
+            return ""
+        lines = [f"Contexto relevante da memória do JARVIS [WORKSPACE: {ws.upper()}]:"]
+        for m in matches:
+            lines.append(f"- [{m['category'].upper()}] {m['key']}: {m['value']}")
+        return "\n".join(lines)
+
+    # -------------------------------------------------------------------------
+    # Persistência de Planos, Tarefas DAG e Idempotência (Sprint 3)
+    # -------------------------------------------------------------------------
+
+    def save_plan_state(self, plan: Any) -> None:
+        """Persiste ou atualiza o estado completo de um plano e suas tarefas no SQLite."""
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO plans (plan_id, session_id, correlation_id, workspace, objective, status, execution_policy, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(plan_id) DO UPDATE SET
+                    status = excluded.status,
+                    execution_policy = excluded.execution_policy,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    plan.plan_id,
+                    plan.session_id,
+                    plan.correlation_id,
+                    plan.workspace,
+                    plan.objective,
+                    plan.status.value if hasattr(plan.status, "value") else str(plan.status),
+                    plan.execution_policy,
+                    plan.created_at,
+                    now,
+                ),
+            )
+            for t in plan.tasks:
+                status_str = t.status.value if hasattr(t.status, "value") else str(t.status)
+                risk_str = t.risk_level.value if hasattr(t.risk_level, "value") else str(t.risk_level)
+                cur.execute(
+                    """
+                    INSERT INTO plan_tasks (
+                        task_id, plan_id, skill_id, description, input_json, dependencies_json,
+                        risk_level, requires_approval, status, attempts, max_attempts,
+                        result_json, output, error, idempotency_key, confirmation_token
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(plan_id, task_id) DO UPDATE SET
+                        status = excluded.status,
+                        attempts = excluded.attempts,
+                        result_json = excluded.result_json,
+                        output = excluded.output,
+                        error = excluded.error,
+                        confirmation_token = excluded.confirmation_token
+                    """,
+                    (
+                        t.task_id,
+                        plan.plan_id,
+                        t.skill_id,
+                        t.description,
+                        json.dumps(t.input, ensure_ascii=False),
+                        json.dumps(t.dependencies, ensure_ascii=False),
+                        risk_str,
+                        1 if t.requires_approval else 0,
+                        status_str,
+                        t.attempts,
+                        t.max_attempts,
+                        json.dumps(t.result, ensure_ascii=False) if t.result else None,
+                        t.output,
+                        t.error,
+                        t.idempotency_key,
+                        None,
+                    ),
+                )
+            conn.commit()
+
+    def update_plan_status(self, plan_id: str, status_str: str) -> None:
+        """Atualiza unicamente o status do plano."""
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("UPDATE plans SET status = ?, updated_at = ? WHERE plan_id = ?", (status_str, now, plan_id))
+            conn.commit()
+
+    def update_task_state(self, plan_id: str, task: Any) -> None:
+        """Atualiza o estado de uma tarefa específica do plano."""
+        status_str = task.status.value if hasattr(task.status, "value") else str(task.status)
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE plan_tasks SET
+                    status = ?,
+                    attempts = ?,
+                    result_json = ?,
+                    output = ?,
+                    error = ?,
+                    confirmation_token = ?
+                WHERE plan_id = ? AND task_id = ?
+                """,
+                (
+                    status_str,
+                    task.attempts,
+                    json.dumps(task.result, ensure_ascii=False) if task.result else None,
+                    task.output,
+                    task.error,
+                    None,
+                    plan_id,
+                    task.task_id,
+                ),
+            )
+            conn.commit()
+
+    def get_plan_state(self, plan_id: str) -> dict[str, Any] | None:
+        """Carrega plano e tarefas do SQLite."""
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM plans WHERE plan_id = ?", (plan_id,))
+            plan_row = cur.fetchone()
+            if not plan_row:
+                return None
+
+            cur.execute("SELECT * FROM plan_tasks WHERE plan_id = ? ORDER BY rowid ASC", (plan_id,))
+            tasks_rows = cur.fetchall()
+
+            plan_dict = dict(plan_row)
+            plan_dict["tasks"] = [dict(tr) for tr in tasks_rows]
+            for t in plan_dict["tasks"]:
+                t["input"] = json.loads(t["input_json"]) if t.get("input_json") else {}
+                t["dependencies"] = json.loads(t["dependencies_json"]) if t.get("dependencies_json") else []
+                t["result"] = json.loads(t["result_json"]) if t.get("result_json") else {}
+            return plan_dict
+
+    def list_interrupted_plans(self) -> list[dict[str, Any]]:
+        """Retorna planos que estavam em execução ou foram interrompidos."""
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT plan_id FROM plans WHERE status IN ('running', 'waiting_approval', 'interrupted', 'recovery_required')")
+            rows = cur.fetchall()
+            plans: list[dict[str, Any]] = []
+            for r in rows:
+                p = self.get_plan_state(r["plan_id"])
+                if p:
+                    plans.append(p)
+            return plans
+
+    def record_idempotency(self, key: str, plan_id: str, task_id: str, result: dict[str, Any]) -> None:
+        """Grava resultado para chave de idempotência."""
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT OR REPLACE INTO idempotency_records (idempotency_key, plan_id, task_id, result_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (key, plan_id, task_id, json.dumps(result, ensure_ascii=False), now),
+            )
+            conn.commit()
+
+    def get_idempotency(self, key: str) -> dict[str, Any] | None:
+        """Recupera resultado prévio de operação idempotente."""
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT result_json FROM idempotency_records WHERE idempotency_key = ?", (key,))
+            row = cur.fetchone()
+            if row and row["result_json"]:
+                return json.loads(row["result_json"])
+        return None
+
+    def log_plan_event(
+        self,
+        plan_id: str,
+        event_type: str,
+        task_id: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        """Registra evento na trilha de auditoria de execução de planos."""
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO plan_execution_events (plan_id, task_id, event_type, payload_json, timestamp)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    plan_id,
+                    task_id,
+                    event_type,
+                    json.dumps(payload or {}, ensure_ascii=False),
+                    now,
+                ),
+            )
+            conn.commit()

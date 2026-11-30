@@ -39,3 +39,19 @@ venv/
 
 # Copied out of node_modules by scripts/start.mjs — 34MB of build output.
 public/mediapipe/
+
+ 
+# JARVIS persistent local data (never commit user memory or audit records)
+core/python/data/*.db
+core/python/data/*.db-*
+core/python/data/*.sqlite
+core/python/data/*.sqlite-*
+core/python/data/audit.jsonl
+
+core/python/.runtime/
+core/python/.venv/
+core/python/.ruff_cache/
+*.bak.*
+.pytest_cache/
+
+
