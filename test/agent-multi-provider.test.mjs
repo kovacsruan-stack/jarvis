@@ -174,6 +174,34 @@ test('4. Provedores Individuais', async (t) => {
     const p = new OllamaProvider({ baseUrl: 'http://127.0.0.1:11434' });
     assert.equal(p.name, 'ollama');
     assert.equal(p.defaultModel, 'qwen3:1.7b');
+    assert.equal(p.firstChunkTimeoutMs, 45000);
+
+    {
+      const originalFetch = globalThis.fetch;
+      let capturedPayload = null;
+      globalThis.fetch = async (_url, options) => {
+        capturedPayload = JSON.parse(options.body);
+        return new Response(
+          '{"message":{"role":"assistant","content":"OK"},"done":true}' + '\n',
+          { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } },
+        );
+      };
+
+      try {
+        const provider = new OllamaProvider();
+        const chunks = [];
+        for await (const chunk of provider.chatStream({
+          messages: [{ role: 'user', content: 'Teste' }],
+        })) {
+          chunks.push(chunk);
+        }
+
+        assert.equal(capturedPayload.think, false);
+        assert.deepEqual(chunks, [{ type: 'text_delta', content: 'OK' }]);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    }
   });
 });
 

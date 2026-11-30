@@ -117,13 +117,16 @@ export class ProviderRouter {
       }
       signal?.addEventListener('abort', forwardCallerAbort, { once: true });
 
+      const firstChunkTimeoutMs = Number.isInteger(provider.firstChunkTimeoutMs) && provider.firstChunkTimeoutMs >= 25
+        ? provider.firstChunkTimeoutMs
+        : this.firstChunkTimeoutMs;
       let firstChunkTimer = setTimeout(() => {
         const timeoutError = new Error(
-          'Provedor ' + providerName + ' não enviou o primeiro token em ' + this.firstChunkTimeoutMs + ' ms.',
+          'Provedor ' + providerName + ' não enviou o primeiro token em ' + firstChunkTimeoutMs + ' ms.',
         );
         timeoutError.code = 'PROVIDER_FIRST_CHUNK_TIMEOUT';
         providerAbort.abort(timeoutError);
-      }, this.firstChunkTimeoutMs);
+      }, firstChunkTimeoutMs);
 
       let hasYielded = false;
       let estimatedTokens = 0;

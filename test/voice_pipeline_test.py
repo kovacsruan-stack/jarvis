@@ -14,6 +14,7 @@ from clap_detector import ClapDetector
 from normalizer import ASRNormalizer
 from transcriber import is_hallucination, crop_to_speech
 from wake_detectors import EnergyFallbackDetector
+from voice_worker import VoiceWorker
 
 
 class TestAudioDevicesAndResampler(unittest.TestCase):
@@ -135,6 +136,139 @@ class TestEnergyFallbackDetector(unittest.TestCase):
         loud = np.full(512, 10000, dtype=np.int16)
         self.assertTrue(detector.process_frame(loud))
 
+
+
+class TestVoiceWorkerWakeModes(unittest.TestCase):
+    class StubWakeDetector:
+        name = "stub_wake"
+
+        def __init__(self, result=False):
+            self.result = result
+            self.calls = 0
+            self.resets = 0
+
+        def process_frame(self, frame):
+            self.calls += 1
+            return self.result
+
+        def reset(self):
+            self.resets += 1
+
+    class StubClapDetector:
+        def __init__(self, result=False):
+            self.result = result
+            self.calls = 0
+
+        def process_frame(self, frame):
+            self.calls += 1
+            return self.result
+
+    def make_worker(self, wake_result=False, clap_result=False):
+        import collections
+        worker = VoiceWorker.__new__(VoiceWorker)
+        worker.mode = "waking"
+        worker.config = {"engine": {"wake_word": "jarvis"}, "clap": {"enabled": True}}
+        worker.wake_detector = self.StubWakeDetector(wake_result)
+        worker.clap_detector = self.StubClapDetector(clap_result)
+        worker.speech_buffer = []
+        worker.preroll_buffer = collections.deque(maxlen=10)
+        worker.speech_started = False
+        worker.listening_start_time = 0.0
+        worker.last_speech_time = 0.0
+        worker._noise_floor = 0.002
+        worker._min_speech_rms_floor = 0.005
+        events = []
+        worker.send_event = lambda event, **kwargs: events.append((event, kwargs))
+        return worker, events
+
+    def test_preroll_buffer_preserves_audio_before_wake(self):
+        worker, events = self.make_worker(wake_result=False)
+        chunk1 = np.ones(800, dtype=np.float32) * 0.01
+        worker._process_audio_chunk(chunk1)
+        self.assertEqual(len(worker.preroll_buffer), 1)
+
+        # Agora detecta wake
+        worker.wake_detector.result = True
+        chunk2 = np.ones(800, dtype=np.float32) * 0.02
+        worker._process_audio_chunk(chunk2)
+
+        self.assertEqual(worker.mode, "listening")
+        self.assertEqual(len(worker.speech_buffer), 2)
+        self.assertTrue(worker.speech_started)
+
+    def test_adaptive_vad_detects_low_voice_and_silence(self):
+        worker, events = self.make_worker(wake_result=True)
+        worker._process_audio_chunk(np.zeros(800, dtype=np.float32))
+
+        # Fala baixa (RMS ~0.008) deve ser detectada acima do limiar adaptativo
+        low_voice = np.ones(800, dtype=np.float32) * 0.008
+        worker._process_audio_chunk(low_voice)
+        self.assertTrue(worker.speech_started)
+
+    def test_vosk_matches_phonetic_variations(self):
+        from wake_detectors import VoskWakeDetector
+        detector = VoskWakeDetector.__new__(VoskWakeDetector)
+        detector._wake_word = "jarvis"
+        self.assertTrue(detector._is_match("já visto que horas são"))
+        self.assertTrue(detector._is_match("já disse que horas são"))
+        self.assertTrue(detector._is_match("aves"))
+        self.assertTrue(detector._is_match("ei jarvis"))
+        self.assertTrue(detector._is_match("alex a que horas são"))
+        self.assertFalse(detector._is_match("bom dia senhor"))
+
+    def test_wake_word_is_checked_while_waking(self):
+        worker, events = self.make_worker(wake_result=True)
+        worker._process_audio_chunk(np.zeros(512, dtype=np.float32))
+
+        self.assertEqual(worker.mode, "listening")
+        self.assertEqual(worker.wake_detector.calls, 1)
+        self.assertEqual(worker.clap_detector.calls, 1)
+        self.assertEqual(events[0][0], "wake_detected")
+
+    def test_clap_is_checked_in_parallel_as_wake_alternative(self):
+        worker, events = self.make_worker(wake_result=False, clap_result=True)
+        worker._process_audio_chunk(np.zeros(512, dtype=np.float32))
+
+        self.assertEqual(worker.mode, "listening")
+        self.assertEqual(worker.wake_detector.calls, 1)
+        self.assertEqual(worker.clap_detector.calls, 1)
+        self.assertEqual(events[0][0], "clap_detected")
+
+    def test_empty_capture_rearms_wake_detector(self):
+        worker, events = self.make_worker()
+        worker.mode = "listening"
+        worker._finish_listening_and_transcribe()
+
+        self.assertEqual(worker.mode, "waking")
+        self.assertEqual(worker.wake_detector.resets, 1)
+        self.assertEqual(events[0][0], "listening_ended")
+
+    def test_transcription_rearms_wake_detector(self):
+        from types import SimpleNamespace
+
+        worker, events = self.make_worker()
+        worker.mode = "listening"
+        worker.speech_buffer = [np.ones(16000, dtype=np.float32)]
+        worker.transcriber = type(
+            "StubTranscriber",
+            (),
+            {
+                "transcribe": lambda _self, _audio: SimpleNamespace(
+                    text="Olá",
+                    command="Olá",
+                    has_wake_word=False,
+                    duration_sec=1.0,
+                    inference_time_ms=10,
+                    is_speech_detected=True,
+                )
+            },
+        )()
+
+        worker._finish_listening_and_transcribe()
+
+        self.assertEqual(worker.mode, "waking")
+        self.assertEqual(worker.wake_detector.resets, 1)
+        self.assertTrue(any(event[0] == "transcription" for event in events))
 
 if __name__ == "__main__":
     unittest.main()

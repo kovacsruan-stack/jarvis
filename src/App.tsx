@@ -226,6 +226,7 @@ export default function App() {
           if (stale()) return
           if (!started) {
             started = true
+            console.info('[TTS] response_started')
             store.getState().setPhase('speaking')
             setHologram('speaking', 'Respondendo')
             // The answer arriving is what ends the tool phase — a timer would
@@ -346,9 +347,16 @@ export default function App() {
 
     store.getState().setPhase('waking')
 
-    // Answer to his name. Deliberately NOT awaited any more: the microphone is
-    // already open and the echo filter knows his voice, so the user can talk
-    // straight over the greeting instead of waiting it out.
+    if (window.jarvisDesktop?.isDesktop) {
+      // O worker nativo já abriu o microfone e mudou para listening.
+      // Não iniciar TTS aqui: o áudio de resposta poderia ser capturado pelo próprio worker.
+      store.getState().setPhase("listening")
+      setHologram("listening", "Ouvindo você")
+      listen(AWAIT_SPEECH_MS)
+      return
+    }
+
+    // Browser mode keeps the spoken greeting and browser recognition loop.
     const greeting = createSpeaker()
     speaker.current = greeting
     greeting.say(attention())
@@ -459,7 +467,9 @@ export default function App() {
 
     // Must happen inside the click handler — browsers won't start an
     // AudioContext or speech synthesis without a user gesture.
-    await sfx.unlockAudio()
+    if (!window.jarvisDesktop?.isDesktop) {
+      await sfx.unlockAudio()
+    }
     sfx.play('boot')
     // The score. Must be started from inside this click handler for the same
     // reason as the rest of the audio.
@@ -607,13 +617,15 @@ export default function App() {
     // getUserMedia stream; speech recognition does not, and gets its own. So a
     // failure here costs the animation and nothing else — saying "voice input
     // is unavailable" was both alarming and untrue.
-    try {
-      await startAnalyser()
-    } catch {
-      console.warn(
-        '[jarvis] no microphone stream — the reactor will not pulse with your ' +
-          'voice. Speech recognition is unaffected.',
-      )
+    if (!window.jarvisDesktop?.isDesktop) {
+      try {
+        await startAnalyser()
+      } catch {
+        console.warn(
+          '[jarvis] no microphone stream — the reactor will not pulse with your ' +
+            'voice. Speech recognition is unaffected.',
+        )
+      }
     }
 
     // Ask the bridge which speech engines exist before the loop starts, so the
@@ -624,15 +636,18 @@ export default function App() {
     await probeCapabilities()
     store.getState().setVoice(currentVoiceName())
 
-    // One voice loop, started once, running until the page closes.
-    voice.current = await startVoice({
-      mode,
-      onWake,
-      onSpeechStart,
-      onPartial,
-      onUtterance,
-      onError: onVoiceError,
-    })
+    // Electron uses only desktop/voice_worker.py for microphone capture,
+    // wake-word detection and transcription. Browser fallback is web-only.
+    if (!window.jarvisDesktop?.isDesktop) {
+      voice.current = await startVoice({
+        mode,
+        onWake,
+        onSpeechStart,
+        onPartial,
+        onUtterance,
+        onError: onVoiceError,
+      })
+    }
 
     store.getState().setPhase('dormant')
   }
@@ -669,25 +684,85 @@ export default function App() {
 
     const unsubscribe = desktop.onVoiceEvent((ev) => {
       if (ev.event === 'clap_detected') {
+        const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
+        console.info(`[RENDERER] ${corrId}clap_detected_received`)
         sfx.play('wake')
         if (store.getState().phase === 'offline') {
           void powerOn()
         } else {
+          store.getState().setPhase('listening')
+          store.getState().setCaption('Palmas detectadas! Ouvindo...')
           setHologram('listening', 'Palmas detectadas! Ouvindo...')
           listen(FOLLOW_UP_MS)
         }
       } else if (ev.event === 'wake_detected') {
-        onWake(String(ev.trailing || ''))
+        const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
+        console.info(`[RENDERER] ${corrId}wake_detected_received: ${ev.wake_word || 'jarvis'}`)
+        sfx.play('wake')
+        store.getState().setPhase('listening')
+        store.getState().setCaption('Palavra de ativação reconhecida! Ouvindo...')
+        setHologram('listening', 'Ouvindo você')
+        listen(AWAIT_SPEECH_MS)
+      } else if (ev.event === 'speech_start') {
+        const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
+        console.info(`[RENDERER] ${corrId}speech_start_received`)
+        store.getState().setPhase('listening')
+        store.getState().setCaption('Captando sua voz...')
+        setHologram('listening', 'Captando sua voz...')
+      } else if (ev.event === 'transcribing') {
+        const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
+        console.info(`[RENDERER] ${corrId}transcribing_received`)
+        store.getState().setCaption('Transcrevendo áudio...')
+        setHologram('processing', 'Transcrevendo áudio...')
+      } else if (ev.event === 'transcription_empty') {
+        const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
+        console.info(`[RENDERER] ${corrId}transcription_empty`)
+        store.getState().setCaption('Nenhuma fala detectada.')
       } else if (ev.event === 'transcription') {
-        const text = String(ev.text || '').trim()
-        if (!text) return
+        const corrId = ev.corr_id ? '[' + ev.corr_id + '] ' : ''
+        const text = String(ev.text || ev.raw_text || '').trim()
+        if (!text) {
+          store.getState().setCaption('Nenhuma fala reconhecida.')
+          return
+        }
+        console.info('[RENDERER] ' + corrId + 'transcription_displayed: ' + text)
+        store.getState().setCaption(text)
         if (isClosePanelCommand(text)) {
           closeDesktopPanel()
         } else if (isOpenPanelCommand(text)) {
           openDesktopPanel()
         } else {
+          console.info('[BRAIN] ' + corrId + 'request_sent: ' + text)
           void respond(text)
         }
+      } else if (ev.event === 'ready') {
+        const readinessIssues = [
+          ev.audio_active === false
+            ? String(ev.audio_error || 'O microfone não pôde ser iniciado.')
+            : '',
+          ev.has_whisper === false
+            ? 'O modelo local de transcrição não foi carregado.'
+            : '',
+          ev.wake_detector === 'energy_fallback'
+            ? 'O detector de palavra de ativação está em modo limitado; use as palmas até corrigir o modelo.'
+            : '',
+        ].filter(Boolean)
+
+        if (readinessIssues.length > 0) {
+          const message = readinessIssues.join(' ')
+          store.getState().setError(message)
+          setHologram('error', message)
+        } else {
+          console.info('[jarvis] Voice Worker pronto:', {
+            device: ev.device,
+            detector: ev.wake_detector,
+            whisper: ev.has_whisper,
+            audio: ev.audio_active,
+          })
+        }      } else if (ev.event === 'error') {
+        const message = String(ev.message || 'Falha no mecanismo de voz.')
+        store.getState().setError(message)
+        setHologram('error', message)
       }
     })
 
@@ -696,6 +771,53 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    const desktop = window.jarvisDesktop
+    if (!desktop?.isDesktop) return
+
+    let mounted = true
+    void desktop.getVoiceStatus().then((status) => {
+      if (!mounted) return
+      const event = status.lastEvent
+      if (event?.event === 'error' || (event?.event === 'ready' && event.audio_active === false)) {
+        const message = String(event.message || event.audio_error || 'O microfone não está disponível.')
+        store.getState().setError(message)
+        setHologram('error', message)
+      }
+    }).catch((error: Error) => {
+      console.warn('[jarvis] Não foi possível consultar o status do Voice Worker:', error.message)
+    })
+
+    return () => {
+      mounted = false
+    }
+  }, [store])
+
+  // -- native desktop voice mode -------------------------------------------
+  useEffect(() => {
+    const desktop = window.jarvisDesktop
+    if (!desktop?.isDesktop) return
+
+    const nativeMode =
+      phase === 'offline' || phase === 'boot'
+        ? 'deaf'
+        : phase === 'dormant'
+          ? 'waking'
+          : phase === 'thinking' || phase === 'tooling' || phase === 'speaking'
+            ? 'deaf'
+            : 'listening'
+
+    desktop.sendVoiceCommand({ action: 'set_mode', mode: nativeMode })
+  }, [phase])
+
+  // Electron starts in a ready-to-hear state; the browser retains its ignition button.
+  useEffect(() => {
+    if (!window.jarvisDesktop?.isDesktop) return
+    if (store.getState().phase === 'offline') void powerOn()
+    // Desktop auto-start is intentional: the native worker is already managed by Electron.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store])
 
   // -- clap to start --------------------------------------------------------
 

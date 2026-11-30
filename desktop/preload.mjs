@@ -35,6 +35,9 @@ contextBridge.exposeInMainWorld('jarvisDesktop', Object.freeze({
   sendVoiceCommand(command) {
     ipcRenderer.send('jarvis:voice:send', command);
   },
+  getVoiceStatus() {
+    return ipcRenderer.invoke('jarvis:voice:status');
+  },
   onVoiceEvent(callback) {
     if (typeof callback !== 'function') return () => {};
     const listener = (_event, data) => callback(data);

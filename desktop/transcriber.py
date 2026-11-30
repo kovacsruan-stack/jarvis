@@ -67,11 +67,11 @@ class LocalTranscriber:
     """Transcritor Faster-Whisper com pós-processamento e extração de comandos."""
 
     DEFAULT_PROMPT = (
-        "Conversa em português brasileiro com assistente JARVIS. "
-        "Palavras de ativação: Hey Jarvis, Jarvis, Alexa. "
+        "JARVIS, assistente de inteligência artificial de elite. "
+        "Hey Jarvis, Olá Jarvis, Ei Jarvis, Jarvis. "
         "Comandos: que horas são, que dia é hoje, abra o painel, feche o painel, "
-        "pesquise sobre, qual a previsão do tempo. "
-        "Transcreva fielmente sem inventar palavras."
+        "pesquise sobre, qual a previsão do tempo, como você está. "
+        "Transcreva com máxima precisão em português do Brasil sem inventar palavras."
     )
 
     def __init__(
@@ -103,9 +103,9 @@ class LocalTranscriber:
         if len(audio_16k) == 0:
             return TranscriptionResult("", "", False, "", 0.0, 0, False)
 
-        # 1. Normalização de pico para sensibilidade consistente no VAD
+        # 1. Normalização de pico para sensibilidade consistente no VAD (suporte a voz baixa)
         peak = float(np.max(np.abs(audio_16k)))
-        norm_audio = (audio_16k / peak) if peak > 0.005 else audio_16k
+        norm_audio = (audio_16k / peak) if peak > 0.001 else audio_16k
 
         # 2. VAD
         speech_ts = get_speech_timestamps(norm_audio, vad_options=self._vad_options)

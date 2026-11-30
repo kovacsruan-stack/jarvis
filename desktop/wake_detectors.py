@@ -30,9 +30,40 @@ class WakeDetectorBase(ABC):
 
 
 class VoskWakeDetector(WakeDetectorBase):
-    """Detector de wake word usando Vosk PT-BR local."""
+    """Detector de wake word usando Vosk PT-BR local com suporte a variações fonéticas."""
 
-    CANDIDATE_WORDS = {"jarvis", "jarve", "jervis", "djarvis", "iárvis", "alexa", "alex", "alessa"}
+    CANDIDATE_PHRASES = (
+        "já visto",
+        "já vi",
+        "já disse",
+        "hey jarvis",
+        "ei jarvis",
+        "olá jarvis",
+        "ola jarvis",
+        "oi jarvis",
+        "ei alexa",
+        "hey alexa",
+    )
+    CANDIDATE_WORDS = {
+        "jarvis",
+        "jarve",
+        "jervis",
+        "djarvis",
+        "iárvis",
+        "iaves",
+        "aves",
+        "chaves",
+        "árvores",
+        "jardim",
+        "visto",
+        "serviço",
+        "servis",
+        "iavis",
+        "alexa",
+        "alex",
+        "alessa",
+        "alexia",
+    }
 
     def __init__(
         self,
@@ -51,7 +82,7 @@ class VoskWakeDetector(WakeDetectorBase):
         self._sample_rate = sample_rate
         self._model = Model(str(p))
         self._recognizer = KaldiRecognizer(self._model, sample_rate)
-        LOGGER.info("Vosk Wake Detector inicializado com sucesso (modelo=%s).", p.name)
+        LOGGER.info("[VOICE] wake_detector_active: name=vosk, model=%s, wake_word=%s", p.name, self._wake_word)
 
     @property
     def name(self) -> str:
@@ -61,6 +92,9 @@ class VoskWakeDetector(WakeDetectorBase):
         clean = text.strip().casefold()
         if not clean:
             return False
+        for phrase in self.CANDIDATE_PHRASES:
+            if phrase in clean:
+                return True
         tokens = clean.split()
         for t in tokens:
             if t in self.CANDIDATE_WORDS or self._wake_word in t:

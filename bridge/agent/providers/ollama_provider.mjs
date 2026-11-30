@@ -17,6 +17,8 @@ export class OllamaProvider extends LLMProvider {
       supportedModels: FREE_MODELS.ollama
     });
     this.baseUrl = baseUrl.replace(/\/+$/, '');
+    // Local models may need longer to produce tool-call arguments than text.
+    this.firstChunkTimeoutMs = 45000;
   }
 
   /**
@@ -93,6 +95,7 @@ export class OllamaProvider extends LLMProvider {
       model: selectedModel,
       messages: this._formatMessages(messages, systemPrompt),
       stream: true,
+      ...(selectedModel.startsWith('qwen3:') ? { think: false } : {}),
       options: {
         temperature: 0.3
       }

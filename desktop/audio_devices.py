@@ -122,12 +122,46 @@ def select_best_input_device(manual_index: int | None = None) -> AudioDeviceConf
                     low_latency_sec=float(d["low_latency"])
                 )
 
-    # Tenta obter o microfone padrão do sistema
+    # 1. Preferência por WASAPI nativo no Windows (baixa latência de 3ms, 48kHz, sem distorção MME)
+    try:
+        hostapis = sd.query_hostapis()
+        for h in hostapis:
+            if "wasapi" in str(h.get("name", "")).lower():
+                wasapi_def = h.get("default_input_device", -1)
+                if wasapi_def >= 0:
+                    for d in devices:
+                        if d["index"] == wasapi_def:
+                            LOGGER.info(
+                                "[VOICE] device_selected: index=%d, name=%s, hostapi=%s, rate=%d",
+                                d["index"],
+                                d["name"],
+                                d["hostapi"],
+                                int(d["default_samplerate"]),
+                            )
+                            return AudioDeviceConfig(
+                                index=d["index"],
+                                name=d["name"],
+                                hostapi_name=d["hostapi"],
+                                sample_rate=int(d["default_samplerate"]),
+                                channels=min(int(d["channels"]), 2),
+                                low_latency_sec=float(d["low_latency"]),
+                            )
+    except Exception as e:
+        LOGGER.debug("Erro ao consultar host API WASAPI: %s", e)
+
+    # 2. Tenta obter o microfone padrão do sistema
     try:
         default_in = sd.default.device[0]
         if default_in >= 0:
             for d in devices:
                 if d["index"] == default_in:
+                    LOGGER.info(
+                        "[VOICE] device_selected: index=%d, name=%s, hostapi=%s, rate=%d",
+                        d["index"],
+                        d["name"],
+                        d["hostapi"],
+                        int(d["default_samplerate"]),
+                    )
                     return AudioDeviceConfig(
                         index=d["index"],
                         name=d["name"],
@@ -139,9 +173,16 @@ def select_best_input_device(manual_index: int | None = None) -> AudioDeviceConf
     except Exception:
         pass
 
-    # Preferência por WASAPI no Windows
+    # 3. Fallback para o primeiro dispositivo com WASAPI ou primeira entrada
     for d in devices:
         if "wasapi" in d["hostapi"].lower():
+            LOGGER.info(
+                "[VOICE] device_selected: index=%d, name=%s, hostapi=%s, rate=%d",
+                d["index"],
+                d["name"],
+                d["hostapi"],
+                int(d["default_samplerate"]),
+            )
             return AudioDeviceConfig(
                 index=d["index"],
                 name=d["name"],
@@ -152,6 +193,13 @@ def select_best_input_device(manual_index: int | None = None) -> AudioDeviceConf
             )
 
     first = devices[0]
+    LOGGER.info(
+        "[VOICE] device_selected: index=%d, name=%s, hostapi=%s, rate=%d",
+        first["index"],
+        first["name"],
+        first["hostapi"],
+        int(first["default_samplerate"]),
+    )
     return AudioDeviceConfig(
         index=first["index"],
         name=first["name"],

@@ -11,6 +11,10 @@ declare global {
       setHologram(state: string, message?: string): void;
       hideHologram(): void;
       sendVoiceCommand(command: Record<string, unknown>): void;
+      getVoiceStatus(): Promise<{
+        active: boolean;
+        lastEvent: ({ event: string; [key: string]: unknown }) | null;
+      }>;
       onVoiceEvent(callback: (event: { event: string; [key: string]: unknown }) => void): () => void;
     };
   }

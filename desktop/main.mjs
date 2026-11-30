@@ -17,6 +17,7 @@ const nodeExecutable = process.env.JARVIS_NODE_EXECUTABLE || (process.platform =
 
 let mainWindow = null;
 let tray = null;
+let lastVoiceStatus = null;
 let quitting = false;
 
 const supervisor = new ProcessSupervisor({ projectRoot });
@@ -184,6 +185,10 @@ function sendVoice(payload) {
 
 function handleVoiceEvent(ev) {
   if (!ev || !ev.event) return;
+  if (['ready', 'error', 'device_changed', 'diagnostics', 'status'].includes(ev.event)) { lastVoiceStatus = ev; }
+
+  const corrId = ev.corr_id ? `[${ev.corr_id}] ` : '';
+  console.log(`[ELECTRON] ${corrId}voice_event_received: event=${ev.event}`);
 
   if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
     mainWindow.webContents.send('jarvis:voice:event', ev);
@@ -213,6 +218,22 @@ function handleVoiceEvent(ev) {
         action: 'state',
         state: 'listening',
         message: 'Captando voz...',
+      });
+    }
+  } else if (ev.event === 'transcribing') {
+    if (!isPanelVisible) {
+      sendHologram({
+        action: 'state',
+        state: 'processing',
+        message: 'Transcrevendo...',
+      });
+    }
+  } else if (ev.event === 'transcription_empty') {
+    if (!isPanelVisible) {
+      sendHologram({
+        action: 'state',
+        state: 'standby',
+        message: 'Aguardando comando',
       });
     }
   } else if (ev.event === 'transcription') {
@@ -404,6 +425,7 @@ function registerIpc() {
 
   ipcMain.handle('jarvis:voice:status', () => ({
     active: supervisor.isAlive('voice'),
+    lastEvent: lastVoiceStatus,
   }));
 
   ipcMain.handle('jarvis:processes:status', () => supervisor.list());

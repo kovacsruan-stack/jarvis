@@ -8,7 +8,7 @@ test('credentials adapter rejects unauthorized providers', () => {
   assert.throws(() => getCredential('unknown_cloud'), /Unauthorized provider/);
 });
 
-test('credentials adapter detects authorized providers in Windows Credential Manager', () => {
+test('credentials adapter detects authorized providers in Windows Credential Manager', { skip: process.env.JARVIS_TEST_WINDOWS_CREDENTIALS !== 'true' }, () => {
   const available = getAvailableProviders();
   assert.ok(Array.isArray(available));
   assert.ok(available.includes('gemini'), 'gemini must be available in Windows Credential Manager');
@@ -22,7 +22,7 @@ test('hasCredential returns boolean without exposing secrets', () => {
   assert.equal(typeof hasCredential('openrouter'), 'boolean');
 });
 
-test('getCredential returns string in memory without writing to files', () => {
+test('getCredential returns string in memory without writing to files', { skip: process.env.JARVIS_TEST_WINDOWS_CREDENTIALS !== 'true' }, () => {
   const gemini = getCredential('gemini');
   assert.ok(gemini && typeof gemini === 'string');
   assert.ok(gemini.length > 10);

@@ -1333,6 +1333,9 @@ wss.on('connection', (socket) => {
         const id = typeof msg.id === 'string' ? msg.id : null
         answering = id
 
+        console.log(`[BRIDGE] request_received: ${text}`)
+        console.log(`[AGENT] execution_started: ${text}`)
+
         if (activeAbortController) {
           activeAbortController.abort()
         }
@@ -1340,11 +1343,16 @@ wss.on('connection', (socket) => {
 
         conversationMessages.push({ role: 'user', content: text })
 
+        let firstTokenReported = false
         try {
           const answer = await agentRunner.runTurn({
             messages: conversationMessages,
             send: (ev) => {
               if (ev.type === 'delta') {
+                if (!firstTokenReported) {
+                  firstTokenReported = true
+                  console.log(`[PROVIDER] first_token_received`)
+                }
                 sendTurn({ type: 'text', delta: ev.text })
               } else if (ev.type === 'tool') {
                 announceTool(ev.id, ev.name)

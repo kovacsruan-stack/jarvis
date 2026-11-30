@@ -86,7 +86,8 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
     assert.ok(typeof readyEvent.device === 'string');
     assert.ok(['vosk', 'openwakeword', 'energy_fallback'].includes(readyEvent.wake_detector));
     assert.equal(readyEvent.has_whisper, true);
-    assert.equal(readyEvent.initial_mode, 'standby');
+    assert.equal(readyEvent.initial_mode, 'waking');
+    assert.equal(typeof readyEvent.audio_active, 'boolean');
   });
 
   await t.test('Responde a ping com pong e timestamp', async () => {
@@ -102,11 +103,11 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
     const statusEvent = await client.readNextEvent();
 
     assert.equal(statusEvent.event, 'status');
-    assert.equal(statusEvent.mode, 'standby');
+    assert.equal(statusEvent.mode, 'waking');
     assert.equal(statusEvent.has_whisper, true);
   });
 
-  await t.test('Altera modos de escuta (standby -> listening -> deaf)', async () => {
+  await t.test('Altera modos de escuta (waking -> listening -> deaf -> waking)', async () => {
     client.send({ action: 'set_mode', mode: 'listening' });
     const listeningEvent = await client.readNextEvent();
     assert.equal(listeningEvent.event, 'mode_changed');
@@ -120,7 +121,7 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
     client.send({ action: 'set_mode', mode: 'standby' });
     const standbyEvent = await client.readNextEvent();
     assert.equal(standbyEvent.event, 'mode_changed');
-    assert.equal(standbyEvent.mode, 'standby');
+    assert.equal(standbyEvent.mode, 'waking');
   });
 
   await t.test('Lista dispositivos de entrada de áudio do sistema', async () => {
@@ -139,6 +140,17 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
     assert.ok(calibEvent.report);
     assert.ok(typeof calibEvent.report.noise_rms === 'number');
     assert.ok(typeof calibEvent.report.recommended_clap_peak === 'number');
+  });
+
+  await t.test('Consulta diagnósticos detalhados de áudio (get_diagnostics)', async () => {
+    client.send({ action: 'get_diagnostics' });
+    const diagEvent = await client.readNextEvent();
+
+    assert.equal(diagEvent.event, 'diagnostics');
+    assert.ok(typeof diagEvent.device === 'string');
+    assert.ok(typeof diagEvent.callbacks_received === 'number');
+    assert.ok(typeof diagEvent.last_rms === 'number');
+    assert.ok(typeof diagEvent.noise_floor === 'number');
   });
 
   await t.test('Encerra graciosamente com exit code 0 ao receber stop', async () => {
