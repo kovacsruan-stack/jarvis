@@ -1,0 +1,185 @@
+// bridge/agent/providers/ollama_provider.mjs
+// Provedor Ollama local (100% offline, gratuito e sem custo)
+
+import { LLMProvider } from './llm_provider.mjs';
+import { assertFreeOnly, FREE_MODELS } from '../model_registry.mjs';
+
+export class OllamaProvider extends LLMProvider {
+  /**
+   * @param {Object} [options]
+   * @param {string} [options.baseUrl]
+   * @param {string} [options.defaultModel]
+   */
+  constructor({ baseUrl = 'http://127.0.0.1:11434', defaultModel = 'qwen2.5:7b' } = {}) {
+    super({
+      name: 'ollama',
+      defaultModel,
+      supportedModels: FREE_MODELS.ollama
+    });
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  /**
+   * Checa se o Ollama está respondendo localmente
+   */
+  async isAvailable() {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/tags`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(2000)
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Formata as mensagens para a API do Ollama
+   */
+  _formatMessages(messages, systemPrompt) {
+    const formatted = [];
+    if (systemPrompt) {
+      formatted.push({ role: 'system', content: systemPrompt });
+    }
+
+    for (const msg of messages) {
+      if (msg.role === 'tool') {
+        formatted.push({
+          role: 'tool',
+          content: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)
+        });
+      } else if (msg.role === 'assistant') {
+        formatted.push({
+          role: 'assistant',
+          content: msg.content || '',
+          tool_calls: msg.tool_calls || undefined
+        });
+      } else {
+        formatted.push({
+          role: msg.role || 'user',
+          content: msg.content
+        });
+      }
+    }
+    return formatted;
+  }
+
+  /**
+   * Formata as ferramentas para o padrão do Ollama (JSON schema function)
+   */
+  _formatTools(tools) {
+    if (!tools || tools.length === 0) return undefined;
+    return tools.map(t => ({
+      type: 'function',
+      function: {
+        name: t.name,
+        description: t.description || '',
+        parameters: t.parameters || { type: 'object', properties: {} }
+      }
+    }));
+  }
+
+  /**
+   * Executa streaming de chat via Ollama /api/chat
+   */
+  async *chatStream({ messages, tools = [], systemPrompt = '', model = null, signal = null }) {
+    const selectedModel = model || this.defaultModel;
+
+    // Proteção obrigatória Free-Only
+    assertFreeOnly('ollama', selectedModel);
+
+    const payload = {
+      model: selectedModel,
+      messages: this._formatMessages(messages, systemPrompt),
+      stream: true,
+      options: {
+        temperature: 0.3
+      }
+    };
+
+    const formattedTools = this._formatTools(tools);
+    if (formattedTools && formattedTools.length > 0) {
+      payload.tools = formattedTools;
+    }
+
+    let response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal
+      });
+    } catch (err) {
+      const netErr = new Error(`[OllamaProvider] Não foi possível conectar ao Ollama em ${this.baseUrl}: ${err.message}`);
+      netErr.isConnectionError = true;
+      throw netErr;
+    }
+
+    if (!response.ok) {
+      const errText = await response.text();
+      const err = new Error(`[OllamaProvider] Erro HTTP ${response.status}: ${errText}`);
+      err.status = response.status;
+      throw err;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    const pendingToolCalls = [];
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+
+          try {
+            const data = JSON.parse(trimmed);
+            const msg = data.message;
+            if (msg) {
+              if (msg.content) {
+                yield {
+                  type: 'text_delta',
+                  content: msg.content
+                };
+              }
+
+              if (msg.tool_calls && Array.isArray(msg.tool_calls)) {
+                for (const tc of msg.tool_calls) {
+                  pendingToolCalls.push({
+                    id: `call_${Date.now()}_${pendingToolCalls.length}`,
+                    name: tc.function?.name,
+                    arguments: tc.function?.arguments || {}
+                  });
+                }
+              }
+            }
+          } catch {
+            // chunk incompleto ignorado
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    // Emissão de tool calls emitidas pelo Ollama
+    for (const tc of pendingToolCalls) {
+      yield {
+        type: 'tool_call',
+        id: tc.id,
+        name: tc.name,
+        arguments: tc.arguments
+      };
+    }
+  }
+}

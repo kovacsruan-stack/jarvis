@@ -140,6 +140,17 @@ export function hasCredential(provider) {
 }
 
 /**
+ * Returns all available stored credentials in memory for the multi-provider brain.
+ */
+export function getStoredCredentials() {
+  return {
+    geminiKey: getCredential('gemini') || '',
+    groqKey: getCredential('groq') || '',
+    openrouterKey: getCredential('openrouter') || '',
+  };
+}
+
+/**
  * Returns available provider names without returning any secret.
  */
 export function getAvailableProviders() {

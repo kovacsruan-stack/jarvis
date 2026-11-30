@@ -1,0 +1,328 @@
+// test/agent-multi-provider.test.mjs
+// Suíte de testes automatizados para o Cérebro Multiprovedor Gratuito do JARVIS
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  isModelAuthorized,
+  assertFreeOnly,
+  FREE_ONLY_MODE,
+  FREE_MODELS
+} from '../bridge/agent/model_registry.mjs';
+import { CircuitBreaker } from '../bridge/agent/circuit_breaker.mjs';
+import { UsageTracker } from '../bridge/agent/usage_tracker.mjs';
+import { GeminiProvider } from '../bridge/agent/providers/gemini_provider.mjs';
+import { GroqProvider } from '../bridge/agent/providers/groq_provider.mjs';
+import { OpenRouterProvider } from '../bridge/agent/providers/openrouter_provider.mjs';
+import { OllamaProvider } from '../bridge/agent/providers/ollama_provider.mjs';
+import { ProviderRouter } from '../bridge/agent/provider_router.mjs';
+import { ToolRegistry } from '../bridge/agent/tools.mjs';
+import { AgentRunner } from '../bridge/agent/agent_runner.mjs';
+import { displayServer } from '../bridge/panels.mjs';
+
+test('1. ModelRegistry e Política FREE_ONLY_MODE', async (t) => {
+  await t.test('FREE_ONLY_MODE deve estar estritamente ativado', () => {
+    assert.equal(FREE_ONLY_MODE, true);
+  });
+
+  await t.test('Modelos gratuitos aprovados devem ser autorizados', () => {
+    assert.equal(isModelAuthorized('gemini', 'gemini-2.0-flash'), true);
+    assert.equal(isModelAuthorized('gemini', 'gemini-1.5-flash'), true);
+    assert.equal(isModelAuthorized('groq', 'llama-3.3-70b-versatile'), true);
+    assert.equal(isModelAuthorized('groq', 'llama-3.1-8b-instant'), true);
+    assert.equal(isModelAuthorized('openrouter', 'google/gemini-2.0-flash-exp:free'), true);
+    assert.equal(isModelAuthorized('openrouter', 'meta-llama/llama-3.3-70b-instruct:free'), true);
+    assert.equal(isModelAuthorized('ollama', 'qwen2.5:7b'), true);
+  });
+
+  await t.test('Modelos pagos ou sem sufixo :free no OpenRouter devem ser estritamente bloqueados', () => {
+    // OpenRouter sem :free
+    assert.equal(isModelAuthorized('openrouter', 'anthropic/claude-3.5-sonnet'), false);
+    assert.equal(isModelAuthorized('openrouter', 'openai/gpt-4o'), false);
+    assert.throws(() => {
+      assertFreeOnly('openrouter', 'openai/gpt-4o');
+    }, /FREE_ONLY_POLICY_VIOLATION/);
+
+    // Provedores não permitidos ou modelos pagos arbitrários
+    assert.equal(isModelAuthorized('gemini', 'gemini-1.5-pro'), false);
+    assert.throws(() => {
+      assertFreeOnly('gemini', 'gemini-ultra-paid');
+    }, /FREE_ONLY_POLICY_VIOLATION/);
+  });
+});
+
+test('2. CircuitBreaker e controle de falhas / rate limit', async (t) => {
+  await t.test('Transição de estados e detecção de HTTP 429', () => {
+    const cb = new CircuitBreaker({ failureThreshold: 2, defaultCooldownMs: 1000, rateLimitCooldownMs: 5000 });
+
+    assert.equal(cb.canAttempt('groq'), true);
+    assert.equal(cb.getState('groq').state, 'CLOSED');
+
+    // Simula falha genérica 1
+    cb.recordFailure('groq', new Error('Falha temporária de rede'));
+    assert.equal(cb.canAttempt('groq'), true);
+
+    // Simula falha genérica 2 -> atinge threshold -> abre circuito
+    cb.recordFailure('groq', new Error('Falha 2'));
+    assert.equal(cb.canAttempt('groq'), false);
+    assert.equal(cb.getState('groq').state, 'OPEN');
+
+    // Recuperação
+    cb.recordSuccess('groq');
+    assert.equal(cb.canAttempt('groq'), true);
+    assert.equal(cb.getState('groq').state, 'CLOSED');
+
+    // Simula HTTP 429 Rate Limit imediato
+    const err429 = new Error('Too Many Requests');
+    err429.status = 429;
+    cb.recordFailure('gemini', err429);
+    assert.equal(cb.canAttempt('gemini'), false);
+    assert.equal(cb.getState('gemini').state, 'OPEN');
+  });
+});
+
+test('3. UsageTracker com $0.00 custo garantido', async (t) => {
+  await t.test('Métricas de uso registram tokens e custo estritamente zero', () => {
+    const tracker = new UsageTracker();
+
+    tracker.recordSuccess({
+      provider: 'gemini',
+      model: 'gemini-2.0-flash',
+      tokens: 450,
+      durationMs: 320
+    });
+
+    tracker.recordSuccess({
+      provider: 'groq',
+      model: 'llama-3.3-70b-versatile',
+      tokens: 800,
+      durationMs: 150
+    });
+
+    tracker.recordFailure({
+      provider: 'openrouter',
+      model: 'google/gemini-2.0-flash-exp:free',
+      error: '429 Rate Limit',
+      isRateLimit: true,
+      durationMs: 100
+    });
+
+    const summary = tracker.getSummary();
+    assert.equal(summary.totalCostUsd, 0.00);
+    assert.equal(summary.freeGuarantee, true);
+    assert.equal(summary.requests.total, 3);
+    assert.equal(summary.requests.successful, 2);
+    assert.equal(summary.requests.failed, 1);
+    assert.equal(summary.tokens.total, 1250);
+  });
+});
+
+test('4. Provedores Individuais', async (t) => {
+  await t.test('GeminiProvider formata mensagens e rejeita chaves vazias', () => {
+    const pNoKey = new GeminiProvider({ apiKey: '' });
+    assert.equal(pNoKey.isAvailable(), false);
+
+    const pWithKey = new GeminiProvider({ apiKey: 'fake-key-123' });
+    assert.equal(pWithKey.isAvailable(), true);
+
+    const contents = pWithKey._formatMessages([
+      { role: 'user', content: 'Olá JARVIS' },
+      { role: 'assistant', content: 'Olá senhor.' }
+    ]);
+    assert.equal(contents.length, 2);
+    assert.equal(contents[0].role, 'user');
+    assert.equal(contents[0].parts[0].text, 'Olá JARVIS');
+    assert.equal(contents[1].role, 'model');
+  });
+
+  await t.test('GroqProvider formata mensagens e ferramentas', () => {
+    const p = new GroqProvider({ apiKey: 'gsk_fake' });
+    assert.equal(p.isAvailable(), true);
+
+    const messages = p._formatMessages(
+      [{ role: 'user', content: 'Mostre a tela' }],
+      'Sistema JARVIS'
+    );
+    assert.equal(messages[0].role, 'system');
+    assert.equal(messages[1].role, 'user');
+
+    const tools = p._formatTools([
+      { name: 'display', description: 'Heads-up display', parameters: { type: 'object' } }
+    ]);
+    assert.equal(tools.length, 1);
+    assert.equal(tools[0].type, 'function');
+    assert.equal(tools[0].function.name, 'display');
+  });
+
+  await t.test('OpenRouterProvider bloqueia modelos pagos antes da requisição', async () => {
+    const p = new OpenRouterProvider({ apiKey: 'or_fake' });
+    await assert.rejects(
+      async () => {
+        const stream = p.chatStream({
+          messages: [{ role: 'user', content: 'Teste' }],
+          model: 'anthropic/claude-3-opus'
+        });
+        for await (const chunk of stream) {}
+      },
+      /FREE_ONLY_POLICY_VIOLATION/
+    );
+  });
+
+  await t.test('OllamaProvider verifica URL local e padrão offline', async () => {
+    const p = new OllamaProvider({ baseUrl: 'http://127.0.0.1:11434' });
+    assert.equal(p.name, 'ollama');
+    assert.equal(p.defaultModel, 'qwen2.5:7b');
+  });
+});
+
+test('5. ProviderRouter e Fallback Automático', async (t) => {
+  await t.test('Router executa fallback para o segundo provedor quando o primeiro falha', async () => {
+    // Mock do provedor 1 que falha com 429
+    const failingGemini = {
+      name: 'gemini',
+      defaultModel: 'gemini-2.0-flash',
+      isAvailable: () => true,
+      chatStream: async function* () {
+        const err = new Error('Resource has been exhausted (Rate Limit 429)');
+        err.status = 429;
+        throw err;
+      }
+    };
+
+    // Mock do provedor 2 que responde com sucesso
+    const workingGroq = {
+      name: 'groq',
+      defaultModel: 'llama-3.3-70b-versatile',
+      isAvailable: () => true,
+      chatStream: async function* () {
+        yield { type: 'text_delta', content: 'Resposta recuperada via Groq' };
+      }
+    };
+
+    const circuitBreaker = new CircuitBreaker();
+    const router = new ProviderRouter({
+      circuitBreaker,
+      providers: [failingGemini, workingGroq],
+      fallbackOrder: ['gemini', 'groq']
+    });
+
+    const chunks = [];
+    for await (const chunk of router.chatStream({ messages: [{ role: 'user', content: 'Olá' }] })) {
+      chunks.push(chunk);
+    }
+
+    assert.equal(chunks.length, 1);
+    assert.equal(chunks[0].provider, 'groq');
+    assert.equal(chunks[0].content, 'Resposta recuperada via Groq');
+
+    // Verifica que o circuito de Gemini foi aberto pelo 429
+    assert.equal(circuitBreaker.getState('gemini').state, 'OPEN');
+    // Verifica que Groq registrou sucesso
+    assert.equal(circuitBreaker.getState('groq').state, 'CLOSED');
+  });
+});
+
+test('6. ToolRegistry e Integração com Servidores MCP', async (t) => {
+  await t.test('Extrai ferramentas e converte esquemas de displayServer', async () => {
+    let capturedBlade = null;
+    const mcpServers = {
+      jarvis: displayServer(
+        () => {},
+        (blade) => { capturedBlade = blade; }
+      )
+    };
+
+    const registry = new ToolRegistry({ allowWrites: false });
+    registry.registerMcpServers(mcpServers);
+
+    const defs = registry.getDefinitions();
+    assert.ok(defs.some(d => d.name === 'display'));
+    assert.ok(defs.some(d => d.name === 'blade'));
+
+    const displayTool = defs.find(d => d.name === 'display');
+    assert.equal(displayTool.parameters.type, 'object');
+    assert.ok(displayTool.parameters.properties.title);
+    assert.ok(displayTool.parameters.properties.html);
+
+    // Executa a ferramenta blade
+    const execResult = await registry.executeTool('blade', {
+      kind: 'markup',
+      title: 'TESTE HUD',
+      html: '<p class="hud-note">Painel ativo</p>'
+    });
+
+    assert.equal(execResult.isError, false);
+    assert.ok(capturedBlade);
+    assert.equal(capturedBlade.title, 'TESTE HUD');
+    assert.equal(capturedBlade.kind, 'markup');
+  });
+});
+
+test('7. AgentRunner e Turno com Streaming', async (t) => {
+  await t.test('Executa ciclo de conversação emitindo eventos padronizados', async () => {
+    const mockProvider = {
+      name: 'groq',
+      defaultModel: 'llama-3.3-70b-versatile',
+      isAvailable: () => true,
+      chatStream: async function* () {
+        yield { type: 'text_delta', content: 'Com certeza, senhor. ' };
+        yield { type: 'text_delta', content: 'Sistemas operando perfeitamente.' };
+      }
+    };
+
+    const router = new ProviderRouter({
+      providers: [mockProvider],
+      fallbackOrder: ['groq']
+    });
+
+    const runner = new AgentRunner({
+      router,
+      toolRegistry: new ToolRegistry()
+    });
+
+    const events = [];
+    const fullText = await runner.runTurn({
+      messages: [{ role: 'user', content: 'Status do sistema?' }],
+      send: (ev) => events.push(ev)
+    });
+
+    assert.equal(fullText, 'Com certeza, senhor. Sistemas operando perfeitamente.');
+    assert.ok(events.some(e => e.type === 'delta' && e.text.includes('senhor')));
+    assert.ok(events.some(e => e.type === 'done' && e.answer.includes('perfeitamente')));
+  });
+
+  await t.test('Respeita cancelamento via AbortSignal', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const mockProvider = {
+      name: 'groq',
+      defaultModel: 'llama-3.3-70b-versatile',
+      isAvailable: () => true,
+      chatStream: async function* () {
+        yield { type: 'text_delta', content: 'Não deve chegar aqui' };
+      }
+    };
+
+    const router = new ProviderRouter({
+      providers: [mockProvider],
+      fallbackOrder: ['groq']
+    });
+
+    const runner = new AgentRunner({
+      router,
+      toolRegistry: new ToolRegistry()
+    });
+
+    await assert.rejects(
+      async () => {
+        await runner.runTurn({
+          messages: [{ role: 'user', content: 'Cancelar' }],
+          send: () => {},
+          signal: controller.signal
+        });
+      },
+      /cancelad/i
+    );
+  });
+});

@@ -16,12 +16,12 @@ import { diag } from '../lib/hands'
  * because that is when you have forgotten.
  */
 
-const MOVES: { gesture: string; hand: string; does: string }[] = [
-  { gesture: 'point', hand: '☝', does: 'move the cursor' },
-  { gesture: 'pinch', hand: '🤏', does: 'grab a blade · move it · press' },
-  { gesture: 'open', hand: '🖐', does: 'let go' },
-  { gesture: 'peace', hand: '✌', does: 'two fingers up-down to scroll' },
-  { gesture: 'frame', hand: '📐', does: 'two L-corners to resize' },
+const MOVES: { gesture: string; label: string; hand: string; does: string }[] = [
+  { gesture: 'point', label: 'apontar', hand: '☝', does: 'mover o cursor' },
+  { gesture: 'pinch', label: 'pinçar', hand: '🤏', does: 'segurar o painel · mover · clicar' },
+  { gesture: 'open', label: 'mão aberta', hand: '🖐', does: 'soltar' },
+  { gesture: 'peace', label: 'dois dedos', hand: '✌', does: 'mover dois dedos para rolar' },
+  { gesture: 'frame', label: 'enquadrar', hand: '📐', does: 'formar dois L para redimensionar' },
 ]
 
 /** How long the legend stays after the first successful press. */
@@ -63,16 +63,16 @@ export function GestureGuide({ live }: { live: boolean }) {
           exit={{ opacity: 0, y: 8, filter: 'blur(6px)', transition: { duration: 0.5 } }}
           transition={{ type: 'spring', stiffness: 260, damping: 28 }}
         >
-          <div className="gguide-head">HAND CONTROL</div>
+          <div className="gguide-head">CONTROLE POR GESTOS</div>
           {MOVES.map((m) => (
             <div key={m.gesture} className="gguide-row">
               <span className="gguide-icon">{m.hand}</span>
-              <span className="gguide-name">{m.gesture}</span>
+              <span className="gguide-name">{m.label}</span>
               <span className="gguide-does">{m.does}</span>
             </div>
           ))}
           <div className="gguide-foot">
-            grab a blade by its bar · <kbd>G</kbd> to stop
+            arraste o painel pela barra · <kbd>G</kbd> para encerrar
           </div>
         </motion.div>
       )}

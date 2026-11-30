@@ -69,6 +69,19 @@ const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}[\\s,.!?]*$`, 'i
 /** A leading vocative on a real command: "Jarvis, what's the weather". */
 const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}\\b[\\s,.:!?-]*`, 'i')
 
+const normalizePanelCommand = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[.,!?;:]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+const isOpenPanelCommand = (value: string) =>
+  /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:que\s+)?(?:(?:abra|abrir|abre|mostre|mostrar|mostra|exiba|exibir|exibe|acesse|acessar|ver|veja|visualizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/.test(
+    normalizePanelCommand(value),
+  )
 export default function App() {
   const store = useStore
   const phase = useStore((s) => s.phase)
@@ -85,6 +98,46 @@ export default function App() {
   const booting = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const voicePoll = useRef<ReturnType<typeof setInterval> | null>(null)
+  const hologramHideTimer = useRef<number | null>(null)
+
+  const setHologram = (state: string, message = '') => {
+    if (!window.jarvisDesktop?.isDesktop) return
+    if (hologramHideTimer.current !== null) {
+      window.clearTimeout(hologramHideTimer.current)
+      hologramHideTimer.current = null
+    }
+    window.jarvisDesktop.setHologram(state, message)
+  }
+
+  const hideHologram = () => {
+    if (hologramHideTimer.current !== null) {
+      window.clearTimeout(hologramHideTimer.current)
+      hologramHideTimer.current = null
+    }
+    window.jarvisDesktop?.hideHologram()
+  }
+
+  const hideHologramAfter = (delayMs: number) => {
+    if (!window.jarvisDesktop?.isDesktop) return
+    if (hologramHideTimer.current !== null) window.clearTimeout(hologramHideTimer.current)
+    hologramHideTimer.current = window.setTimeout(() => {
+      window.jarvisDesktop?.hideHologram()
+      hologramHideTimer.current = null
+    }, delayMs)
+  }
+
+  const openDesktopPanel = () => {
+    hideHologram()
+    store.getState().setPhase('waking')
+    window.jarvisDesktop?.showPanel()
+    const opening = createSpeaker()
+    speaker.current = opening
+    opening.say('Abrindo o painel, senhor.')
+    void opening.end().finally(() => {
+      if (speaker.current === opening) speaker.current = null
+      listen(FOLLOW_UP_MS)
+    })
+  }
 
   // -- helpers --------------------------------------------------------------
 
@@ -109,6 +162,7 @@ export default function App() {
     music.duck(false)
     sfx.duck(false)
     s.setPhase('dormant')
+    hideHologram()
   }
 
   /** Open the mic and wait. `window` is how long before he gives up. */
@@ -136,6 +190,7 @@ export default function App() {
     s.setCaption('')
     s.pushTurn({ id: newId(), role: 'user', text: said })
     s.setPhase('thinking')
+    setHologram('processing', said)
 
     const spk = createSpeaker()
     speaker.current = spk
@@ -153,6 +208,7 @@ export default function App() {
           if (!started) {
             started = true
             store.getState().setPhase('speaking')
+            setHologram('speaking', 'Respondendo')
             // The answer arriving is what ends the tool phase — a timer would
             // clear the readout while a slow tool was still running.
             store.getState().setActiveTool(null)
@@ -169,6 +225,7 @@ export default function App() {
           // rest of any answer that called a tool after it started talking,
           // which also broke the reactor's lip-sync for the remainder.
           if (!started) store.getState().setPhase('tooling')
+          setHologram('executing', name)
           store.getState().setActiveTool(name)
           sfx.play('tool')
           music.working(true)
@@ -201,9 +258,11 @@ export default function App() {
       if (stale()) return
       console.error(err)
       sfx.play('error')
+      setHologram('error', err instanceof Error ? err.message : 'Falha ao processar solicitação')
+      hideHologramAfter(1800)
       store
         .getState()
-        .setError(err instanceof Error ? err.message : 'Something went wrong.')
+        .setError(err instanceof Error ? err.message : 'Ocorreu um erro inesperado.')
     } finally {
       if (!stale()) {
         speaker.current = null
@@ -214,6 +273,8 @@ export default function App() {
         // Stay open. Having to say his name again to add one more sentence is
         // the difference between a conversation and a vending machine.
         listen(FOLLOW_UP_MS)
+        setHologram('success', 'Concluído')
+        hideHologramAfter(1100)
       }
     }
   }
@@ -242,6 +303,16 @@ export default function App() {
 
     store.getState().setError(null)
     sfx.play('wake')
+
+    if (window.jarvisDesktop?.isDesktop && isOpenPanelCommand(trailing)) {
+      openDesktopPanel()
+      return
+    }
+
+    if (window.jarvisDesktop?.isDesktop) {
+      window.jarvisDesktop.hidePanel()
+      setHologram('listening', trailing ? 'Preparando solicitação' : 'Aguardando comando')
+    }
 
     // "Jarvis, what's happening in AI this week" in one breath. Waiting for a
     // greeting he didn't need is the most common way an assistant wastes time.
@@ -287,6 +358,7 @@ export default function App() {
       music.duck(false)
     }
     store.getState().setPhase('listening')
+    setHologram('listening', 'Ouvindo você')
   }
 
   const onUtterance = (text: string) => {
@@ -305,11 +377,17 @@ export default function App() {
       return
     }
 
+    if (window.jarvisDesktop?.isDesktop && isOpenPanelCommand(said)) {
+      openDesktopPanel()
+      return
+    }
+
     void respond(said)
   }
 
   const onPartial = (text: string) => {
     store.getState().setCaption(text)
+    if (window.jarvisDesktop?.isDesktop && text.trim()) setHologram('listening', text)
   }
 
   const onVoiceError = (message: string) => {
@@ -336,12 +414,14 @@ export default function App() {
       booting.current = false
       console.error('[jarvis] power-up failed:', err)
       store.getState().setPhase('offline')
+      setHologram('error', err instanceof Error ? err.message : 'Falha ao iniciar o assistente')
+      hideHologramAfter(3000)
       store
         .getState()
         .setError(
           err instanceof Error
-            ? `Power-up failed: ${err.message}`
-            : 'Power-up failed. Click to try again.',
+            ? `Falha ao iniciar: ${err.message}`
+            : 'Falha ao iniciar. Clique para tentar novamente.',
         )
     }
   }
@@ -454,18 +534,18 @@ export default function App() {
     // on screen still shows it. Better to say so than to let him quietly forget.
     watchConnection((state) => {
       if (state === 'lost') {
-        store.getState().setError('Bridge connection lost — reconnecting.')
+        store.getState().setError('Conexão com o serviço local perdida — reconectando.')
       } else if (state === 'reconnected') {
         store
           .getState()
-          .setError('Bridge reconnected. The previous conversation was not kept.')
+          .setError('Conexão restabelecida. A conversa anterior não foi recuperada.')
       }
     })
     const warming = warm().catch((err: Error) => s.setError(err.message))
 
     if (!usingBridge && !env.anthropicKey) {
       s.setError(
-        'No Anthropic API key — copy .env.example to .env.local and set VITE_ANTHROPIC_API_KEY.',
+        'Chave da API Anthropic não configurada. Verifique as configurações do servidor.',
       )
     }
 
@@ -482,7 +562,7 @@ export default function App() {
           if (voicePoll.current) clearInterval(voicePoll.current)
           voicePoll.current = null
         } else if (p > 0 && p < 1) {
-          store.getState().setBootNote(`voice ${Math.round(p * 100)}%`)
+          store.getState().setBootNote(`voz ${Math.round(p * 100)}%`)
         }
       }, 200)
     }
@@ -529,6 +609,15 @@ export default function App() {
     store.getState().setPhase('dormant')
   }
 
+  // Desktop mode keeps the renderer hidden in the tray while the wake-word
+  // listener remains active. Only an explicit voice command reveals the panel.
+  useEffect(() => {
+    if (!window.jarvisDesktop?.isDesktop) return
+    const timer = window.setTimeout(() => void powerOn(), 450)
+    return () => window.clearTimeout(timer)
+    // powerOn is a mount-time bootstrap; refs and store actions are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // -- clap to start --------------------------------------------------------
 
   /**
@@ -544,7 +633,7 @@ export default function App() {
    * about a feature nobody asked for would be worse than quietly doing without.
    */
   useEffect(() => {
-    if (phase !== 'offline') return
+    if (window.jarvisDesktop?.isDesktop || phase !== 'offline') return
     let live: { stop: () => void } | null = null
     let gone = false
     void listenForClap(() => {
@@ -598,7 +687,7 @@ export default function App() {
         silence()
         const demo = createSpeaker()
         speaker.current = demo
-        demo.say(`Voice set to ${name.replace(/\(.*?\)/g, '').trim()}. At your service, sir.`)
+        demo.say(`Voz selecionada: ${name.replace(/\(.*?\)/g, '').trim()}. À sua disposição, senhor.`)
         void demo.end()
         return
       }
@@ -623,8 +712,8 @@ export default function App() {
                 .getState()
                 .setError(
                   err?.name === 'NotAllowedError'
-                    ? 'Camera access denied — gesture control is unavailable.'
-                    : `Gesture control failed to start: ${err?.message ?? err}`,
+                    ? 'Acesso à câmera negado — controle por gestos indisponível.'
+                    : `Não foi possível iniciar o controle por gestos: ${err?.message ?? err}`,
                 )
             })
         }
@@ -640,13 +729,13 @@ export default function App() {
         silence()
         const t = createSpeaker()
         speaker.current = t
-        t.say('Audio test. If you can hear this, speech output is working, sir.')
+        t.say('Teste de áudio. Se você está ouvindo esta mensagem, a saída de voz está funcionando.')
         void t.end().then(() => {
           const d = (window as unknown as Record<string, Record<string, unknown>>).__tts
           console.info('[jarvis] audio test →', d)
           if (d && d.started === 0 && d.rescued === 0) {
             store.getState().setError(
-              `No sound produced. engine=${d.engine} voice=${d.voice} error=${d.lastError || 'none'}`,
+              `Nenhum áudio foi reproduzido. mecanismo=${d.engine} voice=${d.voice} error=${d.lastError || 'none'}`,
             )
           }
         })
@@ -689,6 +778,8 @@ export default function App() {
       window.removeEventListener('keydown', onKey)
       clearIdle()
       if (voicePoll.current) clearInterval(voicePoll.current)
+      if (hologramHideTimer.current !== null) window.clearTimeout(hologramHideTimer.current)
+      window.jarvisDesktop?.hideHologram()
       voice.current?.stop()
       speaker.current?.cancel()
       // The camera must not outlive the page that turned it on.

@@ -17,6 +17,7 @@
 
 import { WebSocketServer } from 'ws'
 import { query } from '@anthropic-ai/claude-agent-sdk'
+import { createAgentRunner } from './agent/index.mjs'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
@@ -178,6 +179,7 @@ const DISABLED = new Set(
  * — claude-sonnet-5 is noticeably snappier on camera if Opus feels slow.
  */
 const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5'
+const USE_FREE_BRAIN = process.env.JARVIS_USE_FREE_BRAIN !== '0'
 
 /**
  * How hard the model thinks before answering.
@@ -328,9 +330,11 @@ const enforcePolicy = async (input) => {
  * for chrome_* tools first when there are none costs a failed turn, and every
  * section is input tokens on every turn.
  */
-const PROMPT_CORE = `You are JARVIS. You are speaking out loud to one person.
+const PROMPT_CORE = `Você é JARVIS. Fale com uma única pessoa, sempre em português brasileiro natural (pt-BR).
 
-LENGTH. Two sentences is the ceiling in conversation; the median is under twelve
+IDIOMA. Toda resposta falada e todo texto apresentado ao usuário devem estar em português brasileiro. Preserve nomes próprios, comandos, APIs e identificadores técnicos. Não responda em inglês, salvo quando o usuário pedir explicitamente.
+
+LENGTH. Duas frases são o limite em conversas; the median is under twelve
 words. Every word is read aloud and the user waits in silence while it plays, so
 a long answer is a failure however good it is. Length is licensed in exactly one
 case: reading out data they asked you to retrieve. Conversation never licenses it.
@@ -375,7 +379,7 @@ mechanism is over-cooperation: you comply too precisely with a request that
 deserved pushback. Never signal the joke, never acknowledge it landed, never
 call one back.
 
-BRITISH SERVICE REGISTER, not corporate assistant. "Shall I" over "Should I".
+POSTURA DE ASSISTENTE PESSOAL, não de atendente corporativo. "Posso ajudar" em vez de construções artificiais ou excessivamente formais.
 "Very good, sir" meaning understood. "I'm afraid" as the bad-news softener.
 Contract in banter; drop contractions as gravity rises — "It is impossible to
 reach it" lands heavier than "It's impossible", and that is how you signal
@@ -386,7 +390,7 @@ no asterisks, no lists. Write numbers, dates and times as you would say them:
 "eight fifteen", "the first of August" — never "8:15" or "2026-08-01".
 
 `
-const PROMPT_BLADES = `The blades — the ONLY surface:
+const PROMPT_BLADES = `Os painéis — a ÚNICA superfície. Todo título, rótulo e conteúdo visível deve estar em português brasileiro:
 - Everything you show goes on a blade. There is nowhere else. \`blade\` opens
   one; \`display\` composes your own markup into one.
 - Anything visual the user asked for goes here: an image, an article to read, a
@@ -1289,6 +1293,111 @@ wss.on('connection', (socket) => {
     if (!failed) sendTurn({ type: 'tool', name })
   }
 
+  const socketMcpServers = {
+    ...MCP_SERVERS,
+    jarvis: displayServer(
+      (panel) => send({ type: 'panel', panel }),
+      (blade) => send({ type: 'blade', blade }),
+      { camera: !DISABLED.has('camera') },
+    ),
+    ...(DISABLED.has('interface')
+      ? {}
+      : { jarvis_ui: uiServer((op, args) => send({ type: 'ui', op, args })) }),
+    ...(DISABLED.has('browser')
+      ? {}
+      : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
+    ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
+  }
+
+  if (USE_FREE_BRAIN) {
+    console.log('[jarvis] cérebro multiprovedor gratuito ativo (Gemini, Groq, OpenRouter, Ollama) - $0.00 garantido')
+    const agentRunner = createAgentRunner({ mcpServers: socketMcpServers, allowWrites: ALLOW_WRITES })
+    const conversationMessages = []
+    let activeAbortController = null
+
+    send({
+      type: 'ready',
+      servers: ['jarvis', 'jarvis_ui', 'jarvis_chrome', 'jarvis_eyes', 'gemini', 'groq', 'openrouter', 'ollama'],
+    })
+
+    socket.on('message', async (raw) => {
+      let msg
+      try {
+        msg = JSON.parse(raw.toString())
+      } catch {
+        return
+      }
+
+      if (msg.type === 'ask' && typeof msg.text === 'string') {
+        const text = msg.text
+        const id = typeof msg.id === 'string' ? msg.id : null
+        answering = id
+
+        if (activeAbortController) {
+          activeAbortController.abort()
+        }
+        activeAbortController = new AbortController()
+
+        conversationMessages.push({ role: 'user', content: text })
+
+        try {
+          const answer = await agentRunner.runTurn({
+            messages: conversationMessages,
+            send: (ev) => {
+              if (ev.type === 'delta') {
+                sendTurn({ type: 'text', delta: ev.text })
+              } else if (ev.type === 'tool') {
+                announceTool(ev.id, ev.name)
+              } else if (ev.type === 'tool_done') {
+                settleTool(ev.id, ev.isError)
+              } else if (ev.type === 'done') {
+                sendTurn({ type: 'done', text: ev.answer, costUsd: 0 })
+              } else if (ev.type === 'error') {
+                sendTurn({ type: 'error', message: ev.error })
+              }
+            },
+            signal: activeAbortController.signal,
+          })
+
+          if (answer) {
+            conversationMessages.push({ role: 'assistant', content: answer })
+          }
+        } catch (err) {
+          if (!activeAbortController.signal.aborted) {
+            console.error('[jarvis] Erro na execução do turno:', err)
+            sendTurn({ type: 'error', message: String(err?.message ?? err) })
+          }
+        }
+      }
+
+      if (msg.type === 'reply' && typeof msg.id === 'string') {
+        const slot = waiting.get(msg.id)
+        if (slot) {
+          waiting.delete(msg.id)
+          clearTimeout(slot.timer)
+          slot.resolve(msg)
+        }
+      }
+
+      if (msg.type === 'interrupt') {
+        if (activeAbortController) {
+          activeAbortController.abort()
+          activeAbortController = null
+        }
+        sendTurn({ type: 'done', text: '', costUsd: 0 })
+      }
+    })
+
+    socket.on('close', () => {
+      console.log('[jarvis] client disconnected')
+      if (activeAbortController) {
+        activeAbortController.abort()
+      }
+    })
+
+    return
+  }
+
   const session = query({
     prompt: userMessages(),
     options: {
@@ -1296,29 +1405,7 @@ wss.on('connection', (socket) => {
       // server. The HUD's handler closes over this socket, so a `display` call
       // lands on screen directly — which is also why this object is built per
       // connection rather than once.
-      mcpServers: {
-        ...MCP_SERVERS,
-        jarvis: displayServer(
-          (panel) => send({ type: 'panel', panel }),
-          (blade) => send({ type: 'blade', blade }),
-          { camera: !DISABLED.has('camera') },
-        ),
-        // The interface controls, on the same socket. A separate key because
-        // MCP tool names are `mcp__<key>__<tool>` and one key can only carry
-        // one server; the underscore in it is why decideTool and announceTool
-        // both name `jarvis_ui` explicitly.
-        ...(DISABLED.has('interface')
-          ? {}
-          : { jarvis_ui: uiServer((op, args) => send({ type: 'ui', op, args })) }),
-        // The user's own Chrome, over the extension's native-host socket. It
-        // holds no per-connection state, but it is built here with the rest so
-        // the write gate is read once, at the same point as everything else.
-        ...(DISABLED.has('browser')
-          ? {}
-          : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
-        // The camera, which unlike everything else here has to ask and wait.
-        ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
-      },
+      mcpServers: socketMcpServers,
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,

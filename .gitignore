@@ -30,5 +30,12 @@ backups/
 *.sln
 *.sw?
 
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
 # Copied out of node_modules by scripts/start.mjs — 34MB of build output.
 public/mediapipe/
