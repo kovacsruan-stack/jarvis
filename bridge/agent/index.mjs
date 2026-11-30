@@ -24,7 +24,6 @@ export function getOrCreateProviderRouter() {
   const creds = getStoredCredentials();
 
   const gemini = new GeminiProvider({ apiKey: creds.geminiKey });
-  const groq = new GroqProvider({ apiKey: creds.groqKey });
   const openrouter = new OpenRouterProvider({ apiKey: creds.openrouterKey });
   const ollama = new OllamaProvider();
 
@@ -33,8 +32,8 @@ export function getOrCreateProviderRouter() {
   sharedRouter = new ProviderRouter({
     circuitBreaker,
     usageTracker,
-    providers: [gemini, groq, openrouter, ollama],
-    fallbackOrder: ['gemini', 'groq', 'openrouter', 'ollama']
+    providers: [gemini, openrouter, ollama],
+    fallbackOrder: ['gemini', 'openrouter', 'ollama']
   });
 
   return sharedRouter;

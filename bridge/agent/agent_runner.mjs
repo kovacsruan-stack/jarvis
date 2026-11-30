@@ -1,9 +1,6 @@
 // bridge/agent/agent_runner.mjs
 // Executor de conversação autônomo com suporte a ferramentas, personas e streaming para WebSocket
 
-import { ProviderRouter } from './provider_router.mjs';
-import { ToolRegistry } from './tools.mjs';
-
 const JARVIS_SYSTEM_PROMPT = `Você é o JARVIS, um assistente de inteligência artificial de elite, multimodal, leal, inteligente e extremamente competente.
 Você se comunica sempre em português do Brasil (PT-BR), com tom respeitoso, conciso, confiante, elegante e sutilmente perspicaz.
 
@@ -118,8 +115,7 @@ export class AgentRunner {
 
         // Adiciona o resultado da ferramenta ao histórico para a próxima rodada
         conversationHistory.push({
-          role: 'tool',
-          tool_call_id: tc.id,
+          role: 'tool', name: tc.name, tool_call_id: tc.id,
           content: result.content
         });
       }

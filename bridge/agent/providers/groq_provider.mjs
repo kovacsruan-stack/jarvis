@@ -130,7 +130,7 @@ export class GroqProvider extends LLMProvider {
 
     let fullText = '';
     const pendingToolCalls = new Map(); // index -> { id, name, argsStr }
-    let finishReason = 'stop';
+    let _finishReason = 'stop';
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
@@ -181,7 +181,7 @@ export class GroqProvider extends LLMProvider {
             }
 
             if (choice.finish_reason) {
-              finishReason = choice.finish_reason;
+              _finishReason = choice.finish_reason;
             }
           } catch {
             // ignore partial SSE json parse drops

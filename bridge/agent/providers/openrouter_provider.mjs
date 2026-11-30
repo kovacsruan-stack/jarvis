@@ -2,7 +2,7 @@
 // Provedor OpenRouter estritamente gratuito (modelos :free)
 
 import { LLMProvider } from './llm_provider.mjs';
-import { assertFreeOnly, FREE_MODELS } from '../model_registry.mjs';
+import { assertFreeOnly, FREE_MODELS, DEFAULT_FREE_MODELS } from '../model_registry.mjs';
 
 export class OpenRouterProvider extends LLMProvider {
   /**
@@ -10,7 +10,7 @@ export class OpenRouterProvider extends LLMProvider {
    * @param {string} options.apiKey
    * @param {string} [options.defaultModel]
    */
-  constructor({ apiKey, defaultModel = 'google/gemini-2.0-flash-exp:free' }) {
+  constructor({ apiKey, defaultModel = DEFAULT_FREE_MODELS.openrouter }) {
     super({
       name: 'openrouter',
       defaultModel,
@@ -174,7 +174,7 @@ export class OpenRouterProvider extends LLMProvider {
                   }
                 }
               }
-            } catch (jsonErr) {
+            } catch {
               // chunk mal formatado ou heartbeat ignorado
             }
           }
@@ -191,7 +191,7 @@ export class OpenRouterProvider extends LLMProvider {
         if (tc.argumentsStr) {
           parsedArgs = JSON.parse(tc.argumentsStr);
         }
-      } catch (e) {
+      } catch {
         console.warn(`[OpenRouterProvider] Falha ao fazer parse de args para ${tc.name}:`, tc.argumentsStr);
       }
 

@@ -2,7 +2,7 @@
 // Provedor Ollama local (100% offline, gratuito e sem custo)
 
 import { LLMProvider } from './llm_provider.mjs';
-import { assertFreeOnly, FREE_MODELS } from '../model_registry.mjs';
+import { assertFreeOnly, FREE_MODELS, DEFAULT_FREE_MODELS } from '../model_registry.mjs';
 
 export class OllamaProvider extends LLMProvider {
   /**
@@ -10,7 +10,7 @@ export class OllamaProvider extends LLMProvider {
    * @param {string} [options.baseUrl]
    * @param {string} [options.defaultModel]
    */
-  constructor({ baseUrl = 'http://127.0.0.1:11434', defaultModel = 'qwen2.5:7b' } = {}) {
+  constructor({ baseUrl = 'http://127.0.0.1:11434', defaultModel = DEFAULT_FREE_MODELS.ollama } = {}) {
     super({
       name: 'ollama',
       defaultModel,

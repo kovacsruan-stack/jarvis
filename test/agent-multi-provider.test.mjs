@@ -6,8 +6,7 @@ import assert from 'node:assert/strict';
 import {
   isModelAuthorized,
   assertFreeOnly,
-  FREE_ONLY_MODE,
-  FREE_MODELS
+  FREE_ONLY_MODE
 } from '../bridge/agent/model_registry.mjs';
 import { CircuitBreaker } from '../bridge/agent/circuit_breaker.mjs';
 import { UsageTracker } from '../bridge/agent/usage_tracker.mjs';
@@ -26,13 +25,16 @@ test('1. ModelRegistry e Política FREE_ONLY_MODE', async (t) => {
   });
 
   await t.test('Modelos gratuitos aprovados devem ser autorizados', () => {
-    assert.equal(isModelAuthorized('gemini', 'gemini-2.0-flash'), true);
-    assert.equal(isModelAuthorized('gemini', 'gemini-1.5-flash'), true);
-    assert.equal(isModelAuthorized('groq', 'llama-3.3-70b-versatile'), true);
-    assert.equal(isModelAuthorized('groq', 'llama-3.1-8b-instant'), true);
-    assert.equal(isModelAuthorized('openrouter', 'google/gemini-2.0-flash-exp:free'), true);
-    assert.equal(isModelAuthorized('openrouter', 'meta-llama/llama-3.3-70b-instruct:free'), true);
-    assert.equal(isModelAuthorized('ollama', 'qwen2.5:7b'), true);
+    assert.equal(isModelAuthorized('gemini', 'gemini-3.8-flash'), true);
+    assert.equal(isModelAuthorized('gemini', 'gemini-2.0-flash'), false);
+    assert.equal(isModelAuthorized('gemini', 'gemini-1.5-flash'), false);
+    assert.equal(isModelAuthorized('groq', 'llama-3.3-70b-versatile'), false);
+    assert.equal(isModelAuthorized('groq', 'llama-3.1-8b-instant'), false);
+    assert.equal(isModelAuthorized('openrouter', 'openrouter/free'), true);
+    assert.equal(isModelAuthorized('openrouter', 'google/gemini-2.0-flash-exp:free'), false);
+    assert.equal(isModelAuthorized('openrouter', 'meta-llama/llama-3.3-70b-instruct:free'), false);
+    assert.equal(isModelAuthorized('ollama', 'qwen3:1.7b'), true);
+    assert.equal(isModelAuthorized('ollama', 'qwen2.5:7b'), false);
   });
 
   await t.test('Modelos pagos ou sem sufixo :free no OpenRouter devem ser estritamente bloqueados', () => {
@@ -162,7 +164,7 @@ test('4. Provedores Individuais', async (t) => {
           messages: [{ role: 'user', content: 'Teste' }],
           model: 'anthropic/claude-3-opus'
         });
-        for await (const chunk of stream) {}
+        for await (const _chunk of stream) {}
       },
       /FREE_ONLY_POLICY_VIOLATION/
     );
@@ -171,7 +173,7 @@ test('4. Provedores Individuais', async (t) => {
   await t.test('OllamaProvider verifica URL local e padrão offline', async () => {
     const p = new OllamaProvider({ baseUrl: 'http://127.0.0.1:11434' });
     assert.equal(p.name, 'ollama');
-    assert.equal(p.defaultModel, 'qwen2.5:7b');
+    assert.equal(p.defaultModel, 'qwen3:1.7b');
   });
 });
 
@@ -180,19 +182,20 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
     // Mock do provedor 1 que falha com 429
     const failingGemini = {
       name: 'gemini',
-      defaultModel: 'gemini-2.0-flash',
+      defaultModel: 'gemini-3.8-flash',
       isAvailable: () => true,
       chatStream: async function* () {
         const err = new Error('Resource has been exhausted (Rate Limit 429)');
         err.status = 429;
         throw err;
+        yield; // eslint-disable-line no-unreachable
       }
     };
 
     // Mock do provedor 2 que responde com sucesso
-    const workingGroq = {
-      name: 'groq',
-      defaultModel: 'llama-3.3-70b-versatile',
+    const workingOpenRouter = {
+      name: 'openrouter',
+      defaultModel: 'openrouter/free',
       isAvailable: () => true,
       chatStream: async function* () {
         yield { type: 'text_delta', content: 'Resposta recuperada via Groq' };
@@ -202,8 +205,8 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
     const circuitBreaker = new CircuitBreaker();
     const router = new ProviderRouter({
       circuitBreaker,
-      providers: [failingGemini, workingGroq],
-      fallbackOrder: ['gemini', 'groq']
+      providers: [failingGemini, workingOpenRouter],
+      fallbackOrder: ['gemini', 'openrouter']
     });
 
     const chunks = [];
@@ -212,13 +215,58 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
     }
 
     assert.equal(chunks.length, 1);
-    assert.equal(chunks[0].provider, 'groq');
+    assert.equal(chunks[0].provider, 'openrouter');
     assert.equal(chunks[0].content, 'Resposta recuperada via Groq');
 
     // Verifica que o circuito de Gemini foi aberto pelo 429
     assert.equal(circuitBreaker.getState('gemini').state, 'OPEN');
     // Verifica que Groq registrou sucesso
-    assert.equal(circuitBreaker.getState('groq').state, 'CLOSED');
+    assert.equal(circuitBreaker.getState('openrouter').state, 'CLOSED');
+  });
+
+  await t.test('Router possui padrão de timeout de 12 segundos e executa fallback quando o provedor trava', async () => {
+    const defaultRouter = new ProviderRouter();
+    assert.equal(defaultRouter.firstChunkTimeoutMs, 12000, 'Timeout padrão deve ser exatamente 12000ms');
+
+    // Provedor que trava sem emitir chunks
+    const hangingGemini = {
+      name: 'gemini',
+      defaultModel: 'gemini-3.8-flash',
+      isAvailable: () => true,
+      chatStream: async function* ({ signal }) {
+        await new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+        yield; // eslint-disable-line no-unreachable
+      }
+    };
+
+    // Provedor de fallback que responde
+    const fallbackProvider = {
+      name: 'openrouter',
+      defaultModel: 'openrouter/free',
+      isAvailable: () => true,
+      chatStream: async function* () {
+        yield { type: 'text_delta', content: 'Recuperado com sucesso após timeout' };
+      }
+    };
+
+    const circuitBreaker = new CircuitBreaker();
+    const router = new ProviderRouter({
+      circuitBreaker,
+      firstChunkTimeoutMs: 60, // Timeout rápido para o teste
+      providers: [hangingGemini, fallbackProvider],
+      fallbackOrder: ['gemini', 'openrouter']
+    });
+
+    const chunks = [];
+    for await (const chunk of router.chatStream({ messages: [{ role: 'user', content: 'Status' }] })) {
+      chunks.push(chunk);
+    }
+
+    assert.equal(chunks.length, 1);
+    assert.equal(chunks[0].provider, 'openrouter');
+    assert.equal(chunks[0].content, 'Recuperado com sucesso após timeout');
   });
 });
 
@@ -261,8 +309,8 @@ test('6. ToolRegistry e Integração com Servidores MCP', async (t) => {
 test('7. AgentRunner e Turno com Streaming', async (t) => {
   await t.test('Executa ciclo de conversação emitindo eventos padronizados', async () => {
     const mockProvider = {
-      name: 'groq',
-      defaultModel: 'llama-3.3-70b-versatile',
+      name: 'openrouter',
+      defaultModel: 'openrouter/free',
       isAvailable: () => true,
       chatStream: async function* () {
         yield { type: 'text_delta', content: 'Com certeza, senhor. ' };
@@ -272,7 +320,7 @@ test('7. AgentRunner e Turno com Streaming', async (t) => {
 
     const router = new ProviderRouter({
       providers: [mockProvider],
-      fallbackOrder: ['groq']
+      fallbackOrder: ['openrouter']
     });
 
     const runner = new AgentRunner({
@@ -296,8 +344,8 @@ test('7. AgentRunner e Turno com Streaming', async (t) => {
     controller.abort();
 
     const mockProvider = {
-      name: 'groq',
-      defaultModel: 'llama-3.3-70b-versatile',
+      name: 'openrouter',
+      defaultModel: 'openrouter/free',
       isAvailable: () => true,
       chatStream: async function* () {
         yield { type: 'text_delta', content: 'Não deve chegar aqui' };
@@ -306,7 +354,7 @@ test('7. AgentRunner e Turno com Streaming', async (t) => {
 
     const router = new ProviderRouter({
       providers: [mockProvider],
-      fallbackOrder: ['groq']
+      fallbackOrder: ['openrouter']
     });
 
     const runner = new AgentRunner({

@@ -1,4 +1,12 @@
 @echo off
 setlocal
+title JARVIS Desktop
 cd /d "%~dp0"
-npm run desktop
+
+echo ===================================================
+echo             J.A.R.V.I.S. DESKTOP
+echo ===================================================
+echo Iniciando o assistente atraves do Electron...
+echo.
+
+call npm run desktop

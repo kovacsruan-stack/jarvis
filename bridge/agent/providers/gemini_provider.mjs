@@ -9,6 +9,77 @@ import { LLMProvider } from './llm_provider.mjs';
 import { getCredential, hasCredential } from '../../credentials.mjs';
 import { assertFreeOnly, DEFAULT_FREE_MODELS } from '../model_registry.mjs';
 
+const GEMINI_SCHEMA_KEYS = new Set([
+  'type', 'format', 'description', 'nullable', 'enum', 'items',
+  'properties', 'required', 'propertyOrdering', 'minimum', 'maximum',
+  'minItems', 'maxItems', 'minLength', 'maxLength', 'pattern',
+]);
+
+function toGeminiSchema(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { type: 'OBJECT', properties: {} };
+  }
+
+  const schema = input;
+  let type = schema.type;
+  let nullable = Boolean(schema.nullable);
+
+  if (Array.isArray(type)) {
+    nullable ||= type.includes('null');
+    type = type.find((entry) => entry !== 'null');
+  }
+
+  if (!type && Array.isArray(schema.anyOf)) {
+    const concrete = schema.anyOf.find((entry) => entry && entry.type && entry.type !== 'null');
+    const hasNull = schema.anyOf.some((entry) => entry && entry.type === 'null');
+    if (concrete) {
+      const normalized = toGeminiSchema(concrete);
+      normalized.nullable = Boolean(normalized.nullable || hasNull);
+      if (schema.description && !normalized.description) normalized.description = schema.description;
+      return normalized;
+    }
+  }
+
+  const result = {};
+  const upperType = typeof type === 'string' ? type.toUpperCase() : '';
+  result.type = ['OBJECT', 'ARRAY', 'STRING', 'NUMBER', 'INTEGER', 'BOOLEAN'].includes(upperType)
+    ? upperType
+    : 'OBJECT';
+  if (nullable) result.nullable = true;
+
+  for (const key of GEMINI_SCHEMA_KEYS) {
+    if (['type', 'nullable', 'properties', 'items', 'required', 'propertyOrdering', 'enum'].includes(key)) continue;
+    const value = schema[key];
+    if (value !== undefined && ['string', 'number', 'boolean'].includes(typeof value)) result[key] = value;
+  }
+
+  if (Array.isArray(schema.enum)) {
+    const values = schema.enum.filter((value) => ['string', 'number', 'boolean'].includes(typeof value));
+    if (values.length) result.enum = values;
+  }
+
+  if (schema.items && typeof schema.items === 'object') result.items = toGeminiSchema(schema.items);
+
+  if (schema.properties && typeof schema.properties === 'object') {
+    result.properties = Object.fromEntries(
+      Object.entries(schema.properties).map(([name, property]) => [name, toGeminiSchema(property)]),
+    );
+  }
+
+  if (Array.isArray(schema.required)) {
+    result.required = schema.required.filter((name) =>
+      typeof name === 'string' && Object.hasOwn(result.properties ?? {}, name),
+    );
+  }
+
+  if (Array.isArray(schema.propertyOrdering)) {
+    result.propertyOrdering = schema.propertyOrdering.filter((name) =>
+      typeof name === 'string' && Object.hasOwn(result.properties ?? {}, name),
+    );
+  }
+
+  return result;
+}
 export class GeminiProvider extends LLMProvider {
   constructor(options = DEFAULT_FREE_MODELS.gemini) {
     const opts = typeof options === 'string' ? { defaultModel: options } : (options || {});
@@ -26,15 +97,11 @@ export class GeminiProvider extends LLMProvider {
 
   _convertTools(tools) {
     if (!tools || !tools.length) return undefined;
-    const declarations = tools.map((t) => {
-      // Clean up properties to avoid OpenAPI schema quirks in Gemini
-      const parameters = t.parameters ? { ...t.parameters } : { type: 'object', properties: {} };
-      return {
-        name: t.name,
-        description: t.description || '',
-        parameters,
-      };
-    });
+    const declarations = tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description || '',
+      parameters: toGeminiSchema(tool.parameters || { type: 'object', properties: {} }),
+    }));
     return [{ functionDeclarations: declarations }];
   }
 
@@ -62,12 +129,23 @@ export class GeminiProvider extends LLMProvider {
         if (msg.content) {
           parts.push({ text: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content) });
         }
-        if (msg.toolCalls && msg.toolCalls.length) {
-          for (const tc of msg.toolCalls) {
+        const toolCalls = msg.tool_calls ?? msg.toolCalls ?? [];
+        for (const toolCall of toolCalls) {
+          const functionName = toolCall.function?.name ?? toolCall.name;
+          const rawArguments = toolCall.function?.arguments ?? toolCall.args ?? {};
+          let argumentsObject = rawArguments;
+          if (typeof rawArguments === 'string') {
+            try {
+              argumentsObject = JSON.parse(rawArguments);
+            } catch {
+              argumentsObject = {};
+            }
+          }
+          if (functionName) {
             parts.push({
               functionCall: {
-                name: tc.name,
-                args: tc.args || {},
+                name: functionName,
+                args: argumentsObject && typeof argumentsObject === 'object' ? argumentsObject : {},
               },
             });
           }
@@ -150,7 +228,7 @@ export class GeminiProvider extends LLMProvider {
 
     let fullText = '';
     const collectedToolCalls = [];
-    let finishReason = 'stop';
+    let _finishReason = 'stop';
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
@@ -196,7 +274,7 @@ export class GeminiProvider extends LLMProvider {
             }
 
             if (candidate.finishReason) {
-              finishReason = candidate.finishReason.toLowerCase();
+              _finishReason = candidate.finishReason.toLowerCase();
             }
           } catch {
             // ignore partial SSE JSON parse drops

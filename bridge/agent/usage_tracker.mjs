@@ -25,7 +25,7 @@ export class UsageTracker {
     return this.records.get(provider);
   }
 
-  recordSuccess({ provider, model, tokens = 0, durationMs = 0 }) {
+  recordSuccess({ provider, model: _model, tokens = 0, durationMs = 0 }) {
     const r = this._getRecord(provider);
     r.totalRequests += 1;
     r.successfulRequests += 1;
@@ -33,7 +33,7 @@ export class UsageTracker {
     r.totalDurationMs += Math.max(0, durationMs);
   }
 
-  recordFailure({ provider, model, error = null, isRateLimit = false, durationMs = 0 }) {
+  recordFailure({ provider, model: _model, error = null, isRateLimit = false, durationMs = 0 }) {
     const r = this._getRecord(provider);
     r.totalRequests += 1;
     r.failedRequests += 1;
