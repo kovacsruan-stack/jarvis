@@ -308,6 +308,19 @@ export function pathProblem(target, { cwd, roots }) {
  * beyond the one the model already chose.
  */
 export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
+  const localServer = mcpServerOf(name)
+  const localTool = localServer === 'jarvis' ? mcpToolOf(name) : null
+  const taskMutation = localTool === 'manage_tasks' &&
+    input?.action !== undefined && input.action !== 'list'
+  const localWrite = taskMutation || ['export_report', 'open_app'].includes(localTool)
+
+  if (!allowWrites && localWrite) {
+    return {
+      allow: false,
+      reason: 'Blocked: esta ferramenta altera dados locais e exige que o modo de escrita do JARVIS esteja habilitado.',
+    }
+  }
+
   if (!decideTool(name, allowWrites)) {
     return {
       allow: false,

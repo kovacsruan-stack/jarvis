@@ -143,7 +143,8 @@ test('ModelLifecycleManager descarrega modelo ocioso quando VRAM está sob alta 
   // Solicitando carregar qwen2.5-coder:3b quando qwen3:1.7b está rodando e VRAM > 75%
   const prep = await lifecycle.prepareForModel('qwen2.5-coder:3b')
   assert.equal(prep.ready, false)
-  assert.equal(prep.reason, 'target_model_vram_pressure')
+  assert.equal(prep.reason, 'cpu_fallback_memory_or_cpu_pressure')
+  assert.equal(prep.blockedReason, 'target_model_vram_pressure')
   assert.equal(unloadedModel, 'qwen3:1.7b')
   assert.equal(prep.contextSize, 2048) // sob pressão alta
 })
@@ -179,7 +180,8 @@ test('ModelLifecycleManager não descarrega modelos iniciados por outros aplicat
 
   const preparation = await lifecycle.prepareForModel('qwen2.5-coder:3b')
   assert.equal(preparation.ready, false)
-  assert.equal(preparation.reason, 'unmanaged_model_vram_pressure')
+  assert.equal(preparation.reason, 'cpu_fallback_memory_or_cpu_pressure')
+  assert.equal(preparation.blockedReason, 'unmanaged_model_vram_pressure')
   assert.equal(unloadedModel, null)
 })
 
@@ -210,6 +212,118 @@ test('ModelLifecycleManager bloqueia troca local quando não consegue liberar VR
 
   const preparation = await lifecycle.prepareForModel('qwen2.5-coder:3b')
   assert.equal(preparation.ready, false)
-  assert.equal(preparation.reason, 'managed_model_unload_failed')
+  assert.equal(preparation.reason, 'cpu_fallback_memory_or_cpu_pressure')
+  assert.equal(preparation.blockedReason, 'managed_model_unload_failed')
   assert.equal(lifecycle.currentlyLoadedModel, 'qwen3:1.7b')
+})
+
+test('ModelLifecycleManager fornece perfil de GPU somente quando a detecção foi confirmada', async () => {
+  const snapshot = {
+    gpu: {
+      available: true,
+      name: 'NVIDIA GeForce RTX 4060',
+      vramTotalMiB: 8192,
+      vramFreeMiB: 7000,
+    },
+    ollama: {
+      status: 'offline',
+      runningModels: [],
+      installedModels: [],
+    },
+    recommendedContextSize: 4096,
+    recommendedKeepAlive: '10m',
+  }
+  const manager = new ModelLifecycleManager({
+    resourceManager: { getSnapshot: async () => snapshot },
+  })
+  const result = await manager.prepareForModel('qwen3:1.7b')
+  assert.deepEqual(result.hardwareProfile, {
+    gpu_model: 'NVIDIA GeForce RTX 4060',
+    gpu_vram_mb: 8192,
+  })
+
+  const unavailable = new ModelLifecycleManager({
+    resourceManager: {
+      getSnapshot: async () => ({
+        ...snapshot,
+        gpu: { ...snapshot.gpu, available: false },
+      }),
+    },
+  })
+  const withoutGpu = await unavailable.prepareForModel('qwen3:1.7b')
+  assert.equal(withoutGpu.hardwareProfile, null)
+})
+
+test('ModelLifecycleManager não carrega modelo local quando a medição de VRAM falha', async () => {
+  const manager = new ModelLifecycleManager({
+    resourceManager: {
+      getSnapshot: async () => ({
+        gpu: {
+          available: false,
+          name: 'GPU não confirmada',
+          vramTotalMiB: 4096,
+          vramUsedMiB: 0,
+          vramFreeMiB: 4096,
+          vramUsedPercent: 0,
+        },
+        ollama: {
+          status: 'online',
+          runningModels: [],
+          installedModels: [{ name: 'qwen3:1.7b', sizeBytes: 1_200_000_000 }],
+        },
+        recommendedContextSize: 2048,
+        recommendedKeepAlive: '2m',
+      }),
+    },
+  })
+
+  const preparation = await manager.prepareForModel('qwen3:1.7b')
+  assert.equal(preparation.ready, false)
+  assert.equal(preparation.reason, 'cpu_fallback_memory_or_cpu_pressure')
+  assert.equal(preparation.blockedReason, 'gpu_probe_unavailable')
+  assert.equal(preparation.hardwareProfile, null)
+})
+
+test('ModelLifecycleManager usa fallback CPU-only apenas com RAM e CPU suficientes', async () => {
+  const makeManager = ({ freeBytes, cpuUsagePercent }) => new ModelLifecycleManager({
+    resourceManager: {
+      getSnapshot: async () => ({
+        gpu: { available: false, name: 'GPU não confirmada', vramTotalMiB: 4096, vramUsedMiB: 0, vramFreeMiB: 4096, vramUsedPercent: 0 },
+        ram: { freeBytes },
+        cpu: { usagePercent: cpuUsagePercent, logicalCores: 8 },
+        ollama: {
+          status: 'online',
+          runningModels: [],
+          installedModels: [{ name: 'qwen3:1.7b', sizeBytes: 1_200_000_000 }],
+        },
+        recommendedContextSize: 4096,
+        recommendedKeepAlive: '10m',
+      }),
+    },
+  })
+
+  const safe = await makeManager({
+    freeBytes: 8 * 1024 * 1024 * 1024,
+    cpuUsagePercent: 35,
+  }).prepareForModel('qwen3:1.7b')
+  assert.equal(safe.ready, true)
+  assert.equal(safe.cpuOnly, true)
+  assert.equal(safe.numGpu, 0)
+  assert.equal(safe.numThread, 4)
+  assert.equal(safe.contextSize, 2048)
+  assert.equal(safe.keepAlive, '1m')
+
+  const lowMemory = await makeManager({
+    freeBytes: 2 * 1024 * 1024 * 1024,
+    cpuUsagePercent: 35,
+  }).prepareForModel('qwen3:1.7b')
+  assert.equal(lowMemory.ready, false)
+  assert.equal(lowMemory.reason, 'cpu_fallback_memory_or_cpu_pressure')
+
+  const busyCpu = await makeManager({
+    freeBytes: 8 * 1024 * 1024 * 1024,
+    cpuUsagePercent: 96,
+  }).prepareForModel('qwen3:1.7b')
+  assert.equal(busyCpu.ready, false)
+  assert.equal(busyCpu.reason, 'cpu_fallback_memory_or_cpu_pressure')
 })

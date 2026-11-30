@@ -54,3 +54,10 @@ Todos os agentes compartilham:
 - **Papel:** Decomposição de tarefas complexas em grafo acíclico direcionado (DAG), aprovação de etapas e acompanhamento de planos.
 - **Modelo:** `qwen3:1.7b`
 - **Ferramentas:** `execute_plan`, `get_plan_status`, `approve_plan`, `cancel_plan`, `get_audit_summary`.
+
+### Escopo atualizado dos especialistas
+
+- Developer: inspeção de arquivos, análise estrutural de projeto, revisão de código, comparação de textos e exportação de relatórios.
+- System: diagnóstico de conectividade e relatório operacional junto a CPU/RAM/GPU/disco.
+- Planner: gestão de tarefas persistentes e execução de planos, sem contornar aprovações.
+- Em tarefas complexas multidisciplinares, até dois especialistas auxiliares podem produzir análises sem ferramentas; o agente principal continua responsável pela resposta final.

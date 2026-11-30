@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useStore, accentFor, type Phase } from '../store'
 import { Suggestions } from './Suggestions'
 import { BladeSweep, Blades } from './Blades'
 import { Effects } from './Effects'
-import { Pointer } from './Pointer'
-import { GestureGuide } from './GestureGuide'
+const Pointer = lazy(() => import('./Pointer').then(({ Pointer }) => ({ default: Pointer })))
+const GestureGuide = lazy(() => import('./GestureGuide').then(({ GestureGuide }) => ({ default: GestureGuide })))
 
 const statusText: Record<Phase, string> = {
   offline: 'DESLIGADO',
@@ -329,13 +329,21 @@ export function Hud() {
 
       {/* Above even the effects: the reticle shows where a press will land, and
           a press that lands under a flourish is a press you cannot aim. */}
-      <Pointer />
+      {gestures && (
+        <Suspense fallback={null}>
+          <Pointer />
+        </Suspense>
+      )}
       {(gestures || looking) && (
         <div className="hands-live">
           {looking ? `OBSERVANDO — ${looking.toUpperCase()}` : 'CÂMERA ATIVA · G PARA ENCERRAR'}
         </div>
       )}
-      <GestureGuide live={gestures} />
+      {gestures && (
+        <Suspense fallback={null}>
+          <GestureGuide live />
+        </Suspense>
+      )}
     </div>
   )
 }

@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useStore, type Blade } from '../store'
 import { BRIDGE_HTTP_URL } from '../config'
 import { sanitisePanelHtml } from './sanitise'
-import { frameSpan, peaceScroll, pinchCount } from '../lib/hands'
 import * as camera from '../lib/camera'
 
 /**
@@ -42,6 +41,12 @@ import * as camera from '../lib/camera'
  * Orbits.tsx — the list of root directories is the sort of thing that should be
  * changed in each place deliberately.
  */
+let handsApiPromise: Promise<typeof import('../lib/hands')> | null = null
+const loadHandsApi = () => {
+  if (!handsApiPromise) handsApiPromise = import('../lib/hands')
+  return handsApiPromise
+}
+
 const DISK_PATH =
   /^\/(Users|home|root|Volumes|Applications|System|Library|private|tmp|var|opt|mnt|media|srv|data)\//
 
@@ -264,6 +269,7 @@ function Card({
   const [pos, setPos] = useState({ x: 0, y: 0 })
   const shell = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
+  const gestures = useStore((s) => s.gestures)
 
   /**
    * Scroll whatever this blade is showing.
@@ -311,6 +317,10 @@ function Card({
     let baseY = sy
     let dx = 0
     let dy = 0
+    let pinchCountValue = () => 0
+    if (e.pointerType === 'touch' && gestures) {
+      void loadHandsApi().then(({ pinchCount }) => { pinchCountValue = pinchCount }).catch(() => {})
+    }
 
     const move = (ev: PointerEvent) => {
       /**
@@ -327,7 +337,7 @@ function Card({
        * travelled in the meantime. Moving the origin with the hand keeps the
        * offset constant, so letting go of one hand simply resumes from here.
        */
-      if (ev.pointerType === 'touch' && pinchCount() > 1) {
+      if (ev.pointerType === 'touch' && pinchCountValue() > 1) {
         baseX = ev.clientX - dx
         baseY = ev.clientY - dy
         return
@@ -385,28 +395,33 @@ function Card({
    * the tracker publishes the pose, not the consequence.
    */
   useEffect(() => {
-    if (!focused) return
+    if (!focused || !gestures) return
     let raf = 0
+    let active = true
     let last: number | null = null
-    const tick = () => {
-      raf = requestAnimationFrame(tick)
-      const travelled = peaceScroll()
-      if (travelled === null) {
-        last = null
-        return
-      }
-      if (last === null) {
+    void loadHandsApi().then(({ peaceScroll }) => {
+      if (!active) return
+      const tick = () => {
+        raf = requestAnimationFrame(tick)
+        const travelled = peaceScroll()
+        if (travelled === null) {
+          last = null
+          return
+        }
+        if (last === null) {
+          last = travelled
+          return
+        }
+        scrollContent((last - travelled) * 2.4)
         last = travelled
-        return
       }
-      // Inverted and amplified: pulling your hand up moves you down the page,
-      // and a hand does not have the travel a scroll wheel does.
-      scrollContent((last - travelled) * 2.4)
-      last = travelled
+      tick()
+    }).catch(() => {})
+    return () => {
+      active = false
+      if (raf) cancelAnimationFrame(raf)
     }
-    tick()
-    return () => cancelAnimationFrame(raf)
-  }, [focused])
+  }, [focused, gestures])
 
   /**
    * Frame the blade with both hands to resize it.
@@ -427,34 +442,38 @@ function Card({
    * size is the entire point of the state.
    */
   useEffect(() => {
-    if (!focused || expanded) return
+    if (!focused || expanded || !gestures) return
     let raf = 0
+    let active = true
     let from: { span: number; w: number; h: number } | null = null
-    const tick = () => {
-      raf = requestAnimationFrame(tick)
-      const span = frameSpan()
-      if (span === null) {
-        from = null
-        return
+    void loadHandsApi().then(({ frameSpan }) => {
+      if (!active) return
+      const tick = () => {
+        raf = requestAnimationFrame(tick)
+        const span = frameSpan()
+        if (span === null) {
+          from = null
+          return
+        }
+        const box = shell.current?.getBoundingClientRect()
+        if (!box) return
+        if (!from) {
+          from = { span, w: box.width, h: box.height }
+          return
+        }
+        const k = span / Math.max(from.span, 40)
+        setSize({
+          w: Math.max(280, Math.min(window.innerWidth * 0.96, from.w * k)),
+          h: Math.max(180, Math.min(window.innerHeight * 0.94, from.h * k)),
+        })
       }
-      const box = shell.current?.getBoundingClientRect()
-      if (!box) return
-      if (!from) {
-        // Both hands have just closed. Anchor on the size as it is now.
-        from = { span, w: box.width, h: box.height }
-        return
-      }
-      // Guard the divisor: hands almost touching would send the scale to
-      // infinity and the blade off the screen in one frame.
-      const k = span / Math.max(from.span, 40)
-      setSize({
-        w: Math.max(280, Math.min(window.innerWidth * 0.96, from.w * k)),
-        h: Math.max(180, Math.min(window.innerHeight * 0.94, from.h * k)),
-      })
+      tick()
+    }).catch(() => {})
+    return () => {
+      active = false
+      if (raf) cancelAnimationFrame(raf)
     }
-    tick()
-    return () => cancelAnimationFrame(raf)
-  }, [focused, expanded])
+  }, [focused, expanded, gestures])
 
   const onGrip = (e: React.PointerEvent) => {
     const box = shell.current?.getBoundingClientRect()

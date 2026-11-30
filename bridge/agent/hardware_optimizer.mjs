@@ -16,6 +16,60 @@ export const HARDWARE_PROFILE = Object.freeze({
   supportedLocalModels: ['qwen3:1.7b', 'qwen2.5-coder:3b'],
 })
 
+function createCpuOnlyFallback(snapshot, modelInfo, hardwareProfile, reason) {
+  const modelBytes = Number(modelInfo?.sizeBytes || 0)
+  const freeRamBytes = Number(snapshot?.ram?.freeBytes)
+  const cpuUsage = typeof snapshot?.cpu?.usagePercent === 'number'
+    ? snapshot.cpu.usagePercent
+    : Number.NaN
+  const reserveBytes = 1.5 * 1024 * 1024 * 1024
+  const requiredRamBytes = Math.ceil(modelBytes * 1.75 + reserveBytes)
+  const memorySafe = modelBytes > 0 && Number.isFinite(freeRamBytes) &&
+    freeRamBytes >= requiredRamBytes
+  const cpuSafe = Number.isFinite(cpuUsage)
+    ? cpuUsage <= 85
+    : freeRamBytes >= requiredRamBytes + 1024 * 1024 * 1024
+
+  if (!memorySafe || !cpuSafe) {
+    return {
+      ready: false,
+      pressure: snapshot?.pressure ?? null,
+      reason: 'cpu_fallback_memory_or_cpu_pressure',
+      blockedReason: reason,
+      hardwareProfile,
+      contextSize: 2048,
+      keepAlive: '1m',
+      requiredRamMiB: Math.ceil(requiredRamBytes / (1024 * 1024)),
+      freeRamMiB: Number.isFinite(freeRamBytes) ? Math.floor(freeRamBytes / (1024 * 1024)) : null,
+    }
+  }
+
+  return {
+    ready: true,
+    managed: false,
+    pressure: snapshot?.pressure ?? null,
+    cpuOnly: true,
+    numGpu: 0,
+    numThread: Math.max(1, Math.min(4, Number(snapshot.cpu?.logicalCores) || 4)),
+    contextSize: 2048,
+    keepAlive: '1m',
+    hardwareProfile,
+    reason: 'cpu_only_fallback_' + reason,
+    requiredRamMiB: Math.ceil(requiredRamBytes / (1024 * 1024)),
+    freeRamMiB: Math.floor(freeRamBytes / (1024 * 1024)),
+  }
+}
+
+function createVerifiedHardwareProfile(snapshot) {
+  const gpu = snapshot?.gpu
+  if (!gpu?.available || typeof gpu.name !== 'string' || !gpu.name.trim()) return null
+  if (!Number.isFinite(gpu.vramTotalMiB) || gpu.vramTotalMiB <= 0) return null
+  return {
+    gpu_model: gpu.name.trim(),
+    gpu_vram_mb: gpu.vramTotalMiB,
+  }
+}
+
 export const PRESSURE_LEVELS = Object.freeze({
   NORMAL: 'NORMAL',
   MODERATE: 'MODERATE',
@@ -153,7 +207,7 @@ export class HardwareResourceManager {
         processHeapUsedBytes: processMemory.heapUsed,
       },
       gpu: {
-        available: Boolean(gpuResult?.available),
+        available: Boolean(gpuResult?.available && primaryGpu && primaryGpu.memoryTotalMiB > 0),
         name: primaryGpu?.name || HARDWARE_PROFILE.gpuModel,
         temperatureCelsius: primaryGpu?.temperatureCelsius ?? null,
         utilizationPercent: primaryGpu?.utilizationPercent ?? null,
@@ -251,6 +305,7 @@ export class ModelLifecycleManager {
     }
 
     const snapshot = await this.resourceManager.getSnapshot()
+    const hardwareProfile = createVerifiedHardwareProfile(snapshot)
     const running = snapshot.ollama.runningModels || []
     const runningOtherModels = running.filter((model) => model.name !== targetModel)
     const managedPreviousModels = this.currentlyLoadedModel
@@ -263,10 +318,16 @@ export class ModelLifecycleManager {
       return {
         ready: true,
         managed: false,
+        pressure: snapshot.pressure,
+        hardwareProfile,
         contextSize: snapshot.recommendedContextSize,
         keepAlive: snapshot.recommendedKeepAlive,
         vramFreeMiB: snapshot.gpu.vramFreeMiB,
       }
+    }
+
+    if (!snapshot.gpu.available) {
+      return createCpuOnlyFallback(snapshot, targetModelInfo, null, 'gpu_probe_unavailable')
     }
 
     const estimatedTargetMiB = Number(targetModelInfo.sizeBytes || 0) / (1024 * 1024)
@@ -282,13 +343,7 @@ export class ModelLifecycleManager {
       for (const previousModel of managedPreviousModels) {
         const unloaded = await this.unloadModel(previousModel.name)
         if (!unloaded) {
-          return {
-            ready: false,
-            reason: 'managed_model_unload_failed',
-            contextSize: snapshot.recommendedContextSize,
-            keepAlive: snapshot.recommendedKeepAlive,
-            vramFreeMiB: snapshot.gpu.vramFreeMiB,
-          }
+          return createCpuOnlyFallback(snapshot, targetModelInfo, hardwareProfile, 'managed_model_unload_failed')
         }
         managedVramFreedMiB += Number(previousModel.size_vram || 0) / (1024 * 1024)
       }
@@ -306,28 +361,18 @@ export class ModelLifecycleManager {
       : snapshot.gpu.vramUsedPercent
 
     if (projectedVramAfterManagedUnload >= 95) {
-      return {
-        ready: false,
-        reason: 'target_model_vram_pressure',
-        contextSize: snapshot.recommendedContextSize,
-        keepAlive: snapshot.recommendedKeepAlive,
-        vramFreeMiB: snapshot.gpu.vramFreeMiB,
-      }
+      return createCpuOnlyFallback(snapshot, targetModelInfo, hardwareProfile, 'target_model_vram_pressure')
     }
 
     if (unmanagedOtherModels.length > 0 && projectedVramAfterManagedUnload >= 75) {
-      return {
-        ready: false,
-        reason: 'unmanaged_model_vram_pressure',
-        contextSize: snapshot.recommendedContextSize,
-        keepAlive: snapshot.recommendedKeepAlive,
-        vramFreeMiB: snapshot.gpu.vramFreeMiB,
-      }
+      return createCpuOnlyFallback(snapshot, targetModelInfo, hardwareProfile, 'unmanaged_model_vram_pressure')
     }
 
     return {
       ready: true,
       managed: true,
+      pressure: snapshot.pressure,
+      hardwareProfile,
       contextSize: snapshot.recommendedContextSize,
       keepAlive: snapshot.recommendedKeepAlive,
       vramFreeMiB: snapshot.gpu.vramFreeMiB,
@@ -467,15 +512,20 @@ export class TaskQueue {
     this.queue = []
     this.totalProcessed = 0
     this.totalRejected = 0
+    this.totalCancelled = 0
   }
 
   /**
-   * Enfileira uma função assíncrona e retorna uma Promise com seu resultado.
-   * A fila é limitada para impedir crescimento ilimitado de memória.
+   * Enfileira uma tarefa limitada. Sinais abortados removem tarefas ainda
+   * pendentes imediatamente, evitando ocupar slots e reter contexto sem uso.
    */
-  enqueue(taskFn, taskName = 'anonymous_task') {
+  enqueue(taskFn, taskName = 'anonymous_task', { signal } = {}) {
     if (typeof taskFn !== 'function') {
       return Promise.reject(new TypeError('taskFn deve ser uma função.'))
+    }
+    if (signal?.aborted) {
+      this.totalCancelled += 1
+      return Promise.reject(this._createAbortError())
     }
     if (this.queue.length >= this.maxQueueLength && this.activeWorkers >= this.maxConcurrency) {
       this.totalRejected += 1
@@ -483,15 +533,47 @@ export class TaskQueue {
     }
 
     return new Promise((resolve, reject) => {
-      this.queue.push({
+      const item = {
         taskFn,
         taskName,
         enqueuedAt: Date.now(),
         resolve,
         reject,
-      })
+        signal,
+        abortHandler: null,
+        started: false,
+      }
+
+      if (signal) {
+        item.abortHandler = () => {
+          if (item.started) return
+          const index = this.queue.indexOf(item)
+          if (index === -1) return
+          this.queue.splice(index, 1)
+          this._cleanupItem(item)
+          this.totalCancelled += 1
+          reject(this._createAbortError())
+          this._processNext()
+        }
+        signal.addEventListener('abort', item.abortHandler, { once: true })
+      }
+
+      this.queue.push(item)
       this._processNext()
     })
+  }
+
+  _createAbortError() {
+    const error = new Error('Execução cancelada.')
+    error.name = 'AbortError'
+    return error
+  }
+
+  _cleanupItem(item) {
+    if (item.signal && item.abortHandler) {
+      item.signal.removeEventListener('abort', item.abortHandler)
+      item.abortHandler = null
+    }
   }
 
   _processNext() {
@@ -499,8 +581,20 @@ export class TaskQueue {
       return
     }
 
-    this.activeWorkers += 1
     const item = this.queue.shift()
+    if (!item) return
+
+    if (item.signal?.aborted) {
+      this._cleanupItem(item)
+      this.totalCancelled += 1
+      item.reject(this._createAbortError())
+      this._processNext()
+      return
+    }
+
+    item.started = true
+    this._cleanupItem(item)
+    this.activeWorkers += 1
 
     Promise.resolve()
       .then(() => item.taskFn())
@@ -513,6 +607,9 @@ export class TaskQueue {
         },
         (error) => {
           this.activeWorkers -= 1
+          if (item.signal?.aborted || error?.name === 'AbortError') {
+            this.totalCancelled += 1
+          }
           item.reject(error)
           this._processNext()
         }
@@ -531,7 +628,7 @@ export class TaskQueue {
       maxQueueLength: this.maxQueueLength,
       totalProcessed: this.totalProcessed,
       totalRejected: this.totalRejected,
+      totalCancelled: this.totalCancelled,
     }
   }
 }
-

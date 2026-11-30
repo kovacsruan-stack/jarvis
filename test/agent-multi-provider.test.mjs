@@ -442,3 +442,31 @@ test('7. AgentRunner e Turno com Streaming', async (t) => {
     );
   });
 });
+
+test('ProviderRouter encaminha opções CPU-only apenas como parâmetros do provedor', async () => {
+  let captured
+  const ollama = {
+    name: 'ollama',
+    defaultModel: 'qwen3:1.7b',
+    isAvailable: async () => true,
+    async *chatStream(params) {
+      captured = params
+      yield { type: 'text_delta', content: 'CPU-only' }
+    },
+  }
+  const router = new ProviderRouter({
+    providers: [ollama],
+    fallbackOrder: ['ollama'],
+  })
+
+  for await (const _chunk of router.chatStream({
+    messages: [{ role: 'user', content: 'Teste CPU-only.' }],
+    preferredProvider: 'ollama',
+    model: 'qwen3:1.7b',
+    numGpu: 0,
+    numThread: 4,
+  })) {}
+
+  assert.equal(captured.numGpu, 0)
+  assert.equal(captured.numThread, 4)
+})

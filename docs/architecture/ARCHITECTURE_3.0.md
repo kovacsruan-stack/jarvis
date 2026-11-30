@@ -105,3 +105,14 @@ As 7 novas ferramentas práticas adicionadas ao ToolRegistry:
 - A classificação do roteador separa consultas conceituais sobre bancos de dados de operações de implementação, e o perfil Developer declara explicitamente a ferramenta code_review.
 - Se a projeção de VRAM ou uma troca segura de modelo falhar, o AgentRunner tenta um provedor gratuito alternativo e exclui Ollama daquele turno, em vez de insistir em uma inferência local que pode causar OOM.
 - A reflexão cognitiva atual é uma avaliação heurística de telemetria; não é uma probabilidade calibrada nem executa uma segunda inferência corretiva automaticamente.
+
+### Retomada de implementação — colaboração e persistência local
+
+- A colaboração multiagente deixou de ser apenas uma classe isolada: o AgentRunner ativa até dois especialistas auxiliares em sequência para solicitações complexas e multidisciplinares.
+- As rodadas auxiliares usam o mesmo provedor/modelo selecionado pelo ciclo principal, não recebem ferramentas e têm saída limitada a 1.500 caracteres por especialista. Isso evita troca desnecessária de modelo, execução de ações externas e pressão paralela de VRAM.
+- As contribuições são marcadas como conteúdo auxiliar não confiável, inseridas antes da mensagem atual e reavaliadas pelo agente principal. A conclusão expõe especialistas planejados e utilizados.
+- A camada de confiança não penaliza respostas que admitem honestamente falta de acesso/ferramenta. Pontuações não finitas são normalizadas e limitadas.
+- O resumo de histórico agora remove padrões comuns de credenciais, limita o tamanho, mantém o conteúdo mais recente e descarta papéis de mensagem não suportados.
+- A gestão de tarefas passou a persistir em `%USERPROFILE%\.jarvis\tasks.json`, com workspaces separados, gravação temporária + rename atômico, serialização de operações dentro do processo, validação de esquema e proteção contra sobrescrita de JSON corrompido.
+
+- A política de ferramentas locais foi endurecida: `manage_tasks` em modo `list` permanece somente leitura; `add/update/complete/delete`, `export_report` e `open_app` exigem que o modo de escrita da máquina esteja habilitado. Isso fecha a exceção ampla do namespace local.

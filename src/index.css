@@ -41,10 +41,16 @@ body::after {
     );
 }
 
-.scene {
+.scene,
+.scene-loading {
   position: fixed;
   inset: 0;
   z-index: 1;
+}
+
+.scene-loading {
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(0, 229, 255, 0.035), transparent 58%);
 }
 
 /* --------------------------------------------------------------------- HUD */

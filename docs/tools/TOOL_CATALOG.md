@@ -65,3 +65,11 @@
 | `get_activity_report` | `practical_tools.mjs` | Relatório consolidado de métricas da sessão ativa | R0 |
 | `export_report` | `practical_tools.mjs` | Gravação segura de relatórios formatados em Markdown no workspace | R1 |
 
+
+### Alterações nas ferramentas práticas
+
+- `manage_tasks`: persistência local por workspace; operações `add/list/update/complete/delete`; validação de datas, tamanho e prioridade; serialização e escrita atômica.
+- `Jarvis Developer`: recebe também `search_document`, `analyze_project_code`, `compare_texts` e `export_report`.
+- `Jarvis System`: recebe `network_diagnostic` e `get_activity_report`.
+- `Jarvis Planner`: recebe `manage_tasks` e `get_activity_report`.
+- Ferramentas sensíveis continuam limitadas por especialista e políticas R0-R4.

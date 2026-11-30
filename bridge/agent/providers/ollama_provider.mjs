@@ -44,6 +44,14 @@ function validateKeepAlive(value) {
   return value
 }
 
+function validateOptionalInteger(value, name, minimum, maximum) {
+  if (value === undefined) return undefined
+  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new RangeError(`${name} deve ser um inteiro entre ${minimum} e ${maximum}.`)
+  }
+  return value
+}
+
 export class OllamaProvider extends LLMProvider {
   /**
    * @param {Object} [options]
@@ -183,10 +191,12 @@ export class OllamaProvider extends LLMProvider {
   /**
    * Executa streaming de chat via Ollama /api/chat
    */
-  async *chatStream({ messages, tools = [], systemPrompt = '', model = null, signal = null, contextSize = this.contextSize, keepAlive = this.keepAlive }) {
+  async *chatStream({ messages, tools = [], systemPrompt = '', model = null, signal = null, contextSize = this.contextSize, keepAlive = this.keepAlive, numGpu, numThread }) {
     const selectedModel = model || this.defaultModel;
     const requestContextSize = validateContextSize(contextSize)
     const requestKeepAlive = validateKeepAlive(keepAlive)
+    const requestNumGpu = validateOptionalInteger(numGpu, 'numGpu', 0, 256)
+    const requestNumThread = validateOptionalInteger(numThread, 'numThread', 1, 128)
 
     // Proteção obrigatória Free-Only
     assertFreeOnly('ollama', selectedModel);
@@ -200,6 +210,8 @@ export class OllamaProvider extends LLMProvider {
       options: {
         temperature: 0.3,
         num_ctx: requestContextSize,
+        ...(requestNumGpu !== undefined ? { num_gpu: requestNumGpu } : {}),
+        ...(requestNumThread !== undefined ? { num_thread: requestNumThread } : {}),
       }
     };
 

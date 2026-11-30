@@ -93,3 +93,15 @@ A API local do Ollama respondeu e listou qwen3:1.7b (Q4_K_M, ~1,36 GB em disco) 
 ### 5.2. Teste real de fallback sob pressão de VRAM
 
 Em uma segunda amostra, a API /api/ps reportou qwen2.5-coder:3b com 2.163.568.803 bytes residentes em VRAM e apenas 448 MiB livres na GTX 1650. Ao preparar qwen3:1.7b, o ModelLifecycleManager recusou uma nova carga local por pressão projetada de VRAM. O AgentRunner selecionou openrouter/free e excluiu Ollama daquele turno. A validação usou um roteador simulado, portanto confirmou a decisão e o encaminhamento sem fazer uma chamada externa nem descarregar o modelo em uso.
+
+### Perfil de hardware confirmado
+
+- O verificador cognitivo não presume mais que a máquina sempre tenha uma GTX 1650. O perfil de GPU é atualizado apenas a partir de uma medição confirmada do HardwareResourceManager.
+- Se Ollama estiver online, mas a consulta de GPU/VRAM falhar, o gerenciador tenta CPU-only sob limites estritos de RAM/CPU; sem margem suficiente, bloqueia a inferência local e tenta um provedor gratuito alternativo.
+- Quando a GPU é detectada, o perfil (modelo e VRAM total) é enviado ao FactVerifier para reduzir contradições com especificações antigas.
+
+### Fallback CPU-only condicionado à memória física
+
+Quando a VRAM não pode ser usada com segurança, o gerenciador tenta uma alternativa local CPU-only antes do provedor externo. A decisão exige RAM física livre estimada em pelo menos 1,75× o tamanho do modelo + 1,5 GiB de reserva e CPU abaixo de 85%; se a leitura de CPU estiver indisponível, exige mais 1 GiB de margem. Se os limites não forem atendidos, a inferência local é bloqueada.
+
+No modo CPU-only, Ollama recebe num_gpu: 0, até quatro threads, contexto de 2.048 tokens e keep_alive de 1 minuto. A opção é por requisição e não altera o serviço Ollama global. Esse modo pode ser significativamente mais lento; o JARVIS não sacrifica a RAM do Windows para forçar a execução.

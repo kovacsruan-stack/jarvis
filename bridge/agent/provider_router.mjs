@@ -217,6 +217,8 @@ export class ProviderRouter {
           signal: providerAbort.signal,
           contextSize: params.contextSize,
           keepAlive: params.keepAlive,
+          numGpu: params.numGpu,
+          numThread: params.numThread,
         });
 
         for await (const chunk of stream) {

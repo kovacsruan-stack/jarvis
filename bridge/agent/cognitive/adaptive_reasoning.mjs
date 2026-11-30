@@ -135,11 +135,8 @@ export class AdaptiveReasoningEngine {
       score -= 0.4;
     }
 
-    // Verifica se houve declaracao de incapacidade indevida
-    if (/como um modelo de linguagem|nao tenho capacidade|nao posso acessar/i.test(trimmedResp)) {
-      issues.push('defensive_disclaimer');
-      score -= 0.2;
-    }
+    // Uma limitação honesta não é defeito: não penalize respostas que admitem
+    // ausência de ferramenta, acesso ou evidência verificável.
 
     // Penalidade por respostas excessivamente truncadas
     if (trimmedResp.length < 15 && prompt.length > 50) {
@@ -171,23 +168,23 @@ export class AdaptiveReasoningEngine {
       };
     }
 
-    let score = selfReflectionScore ?? 0.85;
+    const baseScore = Number.isFinite(selfReflectionScore) ? selfReflectionScore : 0.85;
+    let score = Math.max(0, Math.min(1, baseScore));
 
-    // Se usou ferramenta validada, confianca aumenta
-    if (toolUsed) {
-      score = Math.min(1.0, score + 0.1);
+    // Evidência de ferramenta só melhora a pontuação quando houve sucesso.
+    if (toolUsed === true) {
+      score += 0.1;
     }
 
-    // Se houve alerta no ClaimGuard, confianca reduz
-    if (claimGuardResult && !claimGuardResult.safe) {
-      score = Math.max(0.1, score - 0.4);
+    if (claimGuardResult && claimGuardResult.safe === false) {
+      score -= 0.4;
     }
 
-    // Local Ollama small model confianca base
     if (provider === 'ollama') {
-      score = Math.max(0.2, score - 0.05);
+      score -= 0.05;
     }
 
+    score = Math.max(0.1, Math.min(1, score));
     let level = 'HIGH';
     if (score < 0.5) level = 'LOW';
     else if (score < 0.75) level = 'MEDIUM';

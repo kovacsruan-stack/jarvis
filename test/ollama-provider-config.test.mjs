@@ -137,3 +137,43 @@ test('OllamaProvider aceita limites dinâmicos por inferência sem alterar defau
     /JARVIS_OLLAMA_NUM_CTX/,
   )
 })
+
+test('OllamaProvider permite execução CPU-only e valida limites de threads', async () => {
+  let captured
+  const provider = new OllamaProvider({
+    fetchImpl: async (_url, options) => {
+      captured = JSON.parse(options.body)
+      return new Response(
+        JSON.stringify({ message: { content: 'Resposta em CPU.' }, done: true }) + '\n',
+        { status: 200 },
+      )
+    },
+  })
+
+  for await (const _chunk of provider.chatStream({
+    messages: [{ role: 'user', content: 'Teste CPU-only.' }],
+    model: 'qwen3:1.7b',
+    numGpu: 0,
+    numThread: 4,
+    contextSize: 2048,
+    keepAlive: '1m',
+  })) {}
+
+  assert.equal(captured.options.num_gpu, 0)
+  assert.equal(captured.options.num_thread, 4)
+  assert.equal(captured.options.num_ctx, 2048)
+
+  await assert.rejects(async () => {
+    for await (const _chunk of provider.chatStream({
+      messages: [{ role: 'user', content: 'Limite inválido.' }],
+      numGpu: -1,
+    })) {}
+  }, /numGpu/)
+
+  await assert.rejects(async () => {
+    for await (const _chunk of provider.chatStream({
+      messages: [{ role: 'user', content: 'Threads inválidas.' }],
+      numThread: 129,
+    })) {}
+  }, /numThread/)
+})

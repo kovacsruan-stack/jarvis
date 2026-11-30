@@ -43,12 +43,14 @@ export class CognitiveLayer {
       : null;
 
     const compression = this.summarizer.compress(history);
+    const specialistRoster = this.multiAgent.resolveRoster(prompt, context);
 
     return {
       context,
       strategy,
       dag,
-      compression
+      compression,
+      specialistRoster
     };
   }
 

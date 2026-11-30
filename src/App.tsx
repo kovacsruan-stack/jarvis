@@ -1,5 +1,4 @@
-import { useEffect, useRef } from 'react'
-import { Scene } from './scene/Scene'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import { Hud } from './ui/Hud'
 import { Boot } from './ui/Boot'
 import { Ignition } from './ui/Ignition'
@@ -9,7 +8,6 @@ import { startVoice, type Voice, type VoiceMode } from './lib/voice'
 import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
 import * as sfx from './lib/sfx'
 import * as music from './lib/music'
-import * as hands from './lib/hands'
 import { listenForClap } from './lib/clap'
 import * as camera from './lib/camera'
 import * as kokoro from './lib/kokoro'
@@ -32,6 +30,8 @@ import {
 import { startAnalyser, micLevel } from './lib/audio'
 import { probeCapabilities } from './lib/capabilities'
 import { env } from './config'
+
+const Scene = lazy(() => import('./scene/Scene').then(({ Scene }) => ({ default: Scene })))
 
 /**
  * The conversation.
@@ -92,6 +92,11 @@ export default function App() {
   const history = useRef<Msg[]>([])
   const speaker = useRef<ReturnType<typeof createSpeaker> | null>(null)
   const voice = useRef<Voice | null>(null)
+  const handsModule = useRef<Promise<typeof import('./lib/hands')> | null>(null)
+  const loadHands = () => {
+    if (!handsModule.current) handsModule.current = import('./lib/hands')
+    return handsModule.current
+  }
 
   /**
    * Monotonic turn counter. Every await in a turn checks it on the way out:
@@ -901,12 +906,12 @@ export default function App() {
         e.preventDefault()
         const on = store.getState().gestures
         if (on) {
-          hands.disableHands()
+          void loadHands().then((module) => module.disableHands())
           store.getState().setGestures(false)
         } else {
           store.getState().setError(null)
-          void hands
-            .enableHands()
+          void loadHands()
+            .then((module) => module.enableHands())
             .then(() => store.getState().setGestures(true))
             .catch((err: Error) => {
               store.getState().setGestures(false)
@@ -985,14 +990,18 @@ export default function App() {
       voice.current?.stop()
       speaker.current?.cancel()
       // The camera must not outlive the page that turned it on.
-      hands.disableHands()
+      if (handsModule.current) {
+        void handsModule.current.then((module) => module.disableHands())
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return (
     <>
-      <Scene />
+      <Suspense fallback={<div className="scene-loading" aria-hidden="true" />}>
+        <Scene />
+      </Suspense>
       <Hud />
       <Boot />
       <Diagnostics />

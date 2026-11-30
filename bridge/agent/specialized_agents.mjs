@@ -32,7 +32,11 @@ export const AGENT_SPECIFICATIONS = Object.freeze({
     preferredModel: 'qwen2.5-coder:3b',
     relevantTools: [
       'search_file',
+      'search_document',
+      'analyze_project_code',
       'code_review',
+      'compare_texts',
+      'export_report',
       'analyze_text',
       'display',
     ],
@@ -76,6 +80,8 @@ export const AGENT_SPECIFICATIONS = Object.freeze({
       'get_system_resources',
       'get_local_ai_runtime',
       'get_system_status',
+      'network_diagnostic',
+      'get_activity_report',
       'open_app',
       'display',
     ],
@@ -103,6 +109,8 @@ export const AGENT_SPECIFICATIONS = Object.freeze({
       'get_plan_status',
       'approve_plan',
       'cancel_plan',
+      'manage_tasks',
+      'get_activity_report',
       'get_audit_summary',
     ],
   }),
@@ -155,6 +163,12 @@ export class JarvisAgentCoordinator {
   /**
    * Determina o agente especialista, seu modelo preferencial e o subconjunto de ferramentas filtradas
    */
+  getAgent(name) {
+    const specification = AGENT_SPECIFICATIONS[name]
+    if (!specification) return null
+    return { ...specification, roleDescription: specification.description }
+  }
+
   coordinateTurn({ userMessage, history = [], availableTools = [] }) {
     const selectedAgentType = routeToSpecializedAgent(userMessage, history)
     const spec = AGENT_SPECIFICATIONS[selectedAgentType]

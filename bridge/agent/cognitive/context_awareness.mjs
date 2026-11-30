@@ -5,7 +5,11 @@
 
 export class ContextAwarenessEngine {
   constructor(options = {}) {
-    this.maxHistoryTurns = options.maxHistoryTurns || 10;
+    const maxHistoryTurns = options.maxHistoryTurns ?? 10;
+    if (!Number.isInteger(maxHistoryTurns) || maxHistoryTurns < 1 || maxHistoryTurns > 100) {
+      throw new RangeError('maxHistoryTurns deve ser um inteiro entre 1 e 100.');
+    }
+    this.maxHistoryTurns = maxHistoryTurns;
   }
 
   /**
@@ -72,7 +76,9 @@ export class ContextAwarenessEngine {
     }
 
     // Home automation
-    if (/luz|lampada|ar condicionado|temperatura da sala|portao|interruptor|home assistant|liga|desliga/i.test(normalized)) {
+    const homeDeviceMention = /\b(luz|lampada|ar condicionado|temperatura da sala|portao|interruptor|home assistant)\b/i.test(normalized);
+    const homeActionMention = /\b(ligue|ligar|liga|acenda|acender|desligue|desligar|desliga|apague|apagar)\b.{0,40}\b(luz|lampada|ar condicionado|portao|interruptor)\b/i.test(normalized);
+    if (homeDeviceMention || homeActionMention) {
       scores.home_automation += 0.85;
     }
 
@@ -137,7 +143,7 @@ export class ContextAwarenessEngine {
     }
 
     // Hardware terms
-    const hwMatches = text.match(/\b(gtx 1650|i5-9300hf|vram|cpu|gpu|ram|pagefile|ollama|cuda)\b/gi);
+    const hwMatches = text.match(/\b(?:gtx\s*\d{3,4}|rtx\s*\d{3,4}(?:\s*ti|\s*super)?|radeon\s*(?:rx\s*)?\d{3,4}|geforce|intel\s*core|core\s*i[3579]|ryzen\s*[3579]|xeon|threadripper|arc\s*a?\d{3,4}|vram|cpu|gpu|ram|ddr[345]|pagefile|swap|ollama|cuda|rocm|ssd|nvme|hdd)\b/gi);
     if (hwMatches) {
       entities.hardwareTerms = [...new Set(hwMatches.map(h => h.toLowerCase()))];
     }
@@ -190,15 +196,20 @@ export class ContextAwarenessEngine {
       return references;
     }
 
-    // Procura na ultima mensagem do usuario ou assistente
-    const lastTurn = history[history.length - 1];
-    if (lastTurn && lastTurn.content) {
+    // Ignora respostas de ferramentas e mensagens vazias ao resolver referencias.
+    const startIndex = Math.max(0, history.length - this.maxHistoryTurns);
+    for (let index = history.length - 1; index >= startIndex; index -= 1) {
+      const turn = history[index];
+      if (!turn || !['user', 'assistant'].includes(turn.role)) continue;
+      const content = String(turn.content ?? '').trim();
+      if (!content) continue;
       references.push({
         referenceFound: true,
-        sourceTurn: history.length - 1,
-        sourceRole: lastTurn.role || 'assistant',
-        snippet: String(lastTurn.content).slice(0, 100)
+        sourceTurn: index,
+        sourceRole: turn.role,
+        snippet: content.slice(0, 100)
       });
+      break;
     }
 
     return references;

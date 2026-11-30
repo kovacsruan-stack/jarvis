@@ -15,13 +15,111 @@ import path from 'node:path'
 import net from 'node:net'
 import os from 'node:os'
 import { z } from 'zod'
+import { randomUUID } from 'node:crypto'
 
-// In-memory task store isolated by workspace
-const workspaceTasks = new Map()
+const taskStoreQueues = new Map()
+const MAX_TASK_STORE_BYTES = 5 * 1024 * 1024
+const TASK_SECRET_PATTERNS = [
+  /\b(?:senha|password|passwd|pwd)\s*[:=]\s*\S+/i,
+  /\b(?:api[_-]?key|secret|access[_-]?token|refresh[_-]?token)\s*[:=]\s*\S+/i,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{12,}\b/i,
+  /\b(?:sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,})\b/i,
+  /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/,
+]
+
+function containsSensitiveTaskData(value) {
+  const text = String(value ?? '')
+  return TASK_SECRET_PATTERNS.some((pattern) => pattern.test(text))
+}
 
 export class PracticalTools {
-  constructor({ baseDir = process.cwd() } = {}) {
+  constructor({
+    baseDir = process.cwd(),
+    taskStorePath = process.env.JARVIS_TASK_STORE_PATH || path.join(os.homedir(), '.jarvis', 'tasks.json'),
+  } = {}) {
     this.baseDir = path.resolve(baseDir)
+    this.taskStorePath = path.resolve(taskStorePath)
+  }
+
+  async _withTaskStoreLock(operation) {
+    const key = this.taskStorePath
+    const previous = taskStoreQueues.get(key) || Promise.resolve()
+    let release
+    const current = new Promise((resolve) => { release = resolve })
+    const queued = previous.then(() => current)
+    taskStoreQueues.set(key, queued)
+    await previous
+
+    try {
+      return await operation()
+    } finally {
+      release()
+      if (taskStoreQueues.get(key) === queued) taskStoreQueues.delete(key)
+    }
+  }
+
+  async _loadTaskStore() {
+    let content
+    try {
+      const metadata = await fs.lstat(this.taskStorePath)
+      if (metadata.isSymbolicLink() || !metadata.isFile() || metadata.size > MAX_TASK_STORE_BYTES) {
+        throw new Error('O arquivo de tarefas persistentes excede o limite de 5 MB ou não é um arquivo regular.')
+      }
+      content = await fs.readFile(this.taskStorePath, 'utf8')
+    } catch (error) {
+      if (error.code === 'ENOENT') return { version: 1, workspaces: {} }
+      throw error
+    }
+
+    let parsed
+    try {
+      parsed = JSON.parse(content)
+    } catch {
+      throw new Error('O arquivo de tarefas persistentes está corrompido; nenhum dado foi sobrescrito.')
+    }
+
+    if (!parsed || parsed.version !== 1 || !parsed.workspaces ||
+        typeof parsed.workspaces !== 'object' || Array.isArray(parsed.workspaces)) {
+      throw new Error('O formato do banco de tarefas persistentes é incompatível.')
+    }
+
+    for (const [workspace, tasks] of Object.entries(parsed.workspaces)) {
+      if (!/^[a-z0-9_-]{1,64}$/.test(workspace) || !Array.isArray(tasks) || tasks.length > 1_000) {
+        throw new Error('O banco de tarefas contém um workspace inválido.')
+      }
+      for (const task of tasks) {
+        if (!task || typeof task.id !== 'string' || typeof task.title !== 'string' ||
+            !['pending', 'completed'].includes(task.status) ||
+            !['low', 'medium', 'high'].includes(task.priority)) {
+          throw new Error('O banco de tarefas contém um registro inválido.')
+        }
+      }
+    }
+
+    return parsed
+  }
+
+  async _saveTaskStore(store) {
+    const directory = path.dirname(this.taskStorePath)
+    await fs.mkdir(directory, { recursive: true })
+    const temporaryPath = this.taskStorePath + '.' + process.pid + '.' + randomUUID() + '.tmp'
+    let handle
+
+    try {
+      handle = await fs.open(temporaryPath, 'wx', 0o600)
+      const serialized = JSON.stringify(store, null, 2)
+      if (Buffer.byteLength(serialized, 'utf8') > MAX_TASK_STORE_BYTES) {
+        throw new RangeError('O banco de tarefas excede o limite de 5 MB.')
+      }
+      await handle.writeFile(serialized, 'utf8')
+      await handle.sync()
+      await handle.close()
+      handle = null
+      await fs.rename(temporaryPath, this.taskStorePath)
+    } finally {
+      if (handle) await handle.close().catch(() => {})
+      await fs.rm(temporaryPath, { force: true }).catch(() => {})
+    }
   }
 
   _isWithinBase(targetPath, basePath = this.baseDir) {
@@ -166,48 +264,157 @@ export class PracticalTools {
   /**
    * 3. manage_tasks: Gerencia tarefas (todo/reminders) com workspace
    */
-  manageTasks({ action = 'list', workspace = 'personal', task = null, taskId = null } = {}) {
-    const ws = String(workspace || 'personal').toLowerCase()
-    if (!workspaceTasks.has(ws)) {
-      workspaceTasks.set(ws, [])
-    }
-    const tasks = workspaceTasks.get(ws)
+  async manageTasks({ action = 'list', workspace = 'personal', task = null, taskId = null } = {}) {
+    return this._withTaskStoreLock(async () => {
+      const ws = String(workspace || 'personal').trim().toLowerCase()
+      if (!/^[a-z0-9_-]{1,64}$/.test(ws)) {
+        throw new TypeError('workspace deve conter apenas letras, números, hífen ou underscore (máximo 64 caracteres).')
+      }
+      if (!['list', 'add', 'update', 'complete', 'delete'].includes(action)) {
+        throw new TypeError('Ação de tarefa inválida.')
+      }
 
-    switch (action) {
-      case 'add': {
-        if (!task || !task.title) {
-          throw new Error('Título da tarefa é obrigatório para ação "add".')
+      const store = await this._loadTaskStore()
+      if (!store.workspaces[ws]) {
+        if (Object.keys(store.workspaces).length >= 100) {
+          throw new RangeError('O limite de 100 workspaces de tarefas foi atingido.')
         }
-        const newTask = {
-          id: `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          title: task.title,
-          description: task.description || '',
-          dueDate: task.dueDate || null,
-          priority: task.priority || 'medium',
-          status: 'pending',
-          createdAt: new Date().toISOString()
+        store.workspaces[ws] = []
+      }
+      const tasks = store.workspaces[ws]
+
+      switch (action) {
+        case 'add': {
+          const title = typeof task?.title === 'string' ? task.title.trim() : ''
+          const description = typeof task?.description === 'string' ? task.description.trim() : ''
+          const dueDate = task?.dueDate ? String(task.dueDate).trim() : null
+          const priority = task?.priority || 'medium'
+
+          if (!title || title.length > 200) {
+            throw new TypeError('Título da tarefa deve conter entre 1 e 200 caracteres.')
+          }
+          if (description.length > 2_000) {
+            throw new RangeError('Descrição da tarefa excede 2.000 caracteres.')
+          }
+          if (!['low', 'medium', 'high'].includes(priority)) {
+            throw new TypeError('Prioridade deve ser low, medium ou high.')
+          }
+          if (containsSensitiveTaskData(title + ' ' + description)) {
+            throw new TypeError('Tarefas não podem armazenar senhas, tokens, chaves ou outros dados sensíveis.')
+          }
+          if (dueDate) {
+            const dueDateValue = new Date(dueDate + 'T00:00:00.000Z')
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) ||
+                !Number.isFinite(dueDateValue.getTime()) ||
+                dueDateValue.toISOString().slice(0, 10) !== dueDate) {
+              throw new TypeError('dueDate deve ser uma data válida no formato YYYY-MM-DD.')
+            }
+          }
+          if (tasks.length >= 1_000) {
+            throw new RangeError('O limite de 1.000 tarefas por workspace foi atingido.')
+          }
+
+          const newTask = {
+            id: 'task_' + randomUUID(),
+            title,
+            description,
+            dueDate,
+            priority,
+            status: 'pending',
+            createdAt: new Date().toISOString(),
+          }
+          tasks.push(newTask)
+          await this._saveTaskStore(store)
+          return { success: true, action: 'add', task: structuredClone(newTask), workspace: ws }
         }
-        tasks.push(newTask)
-        return { success: true, action: 'add', task: newTask, workspace: ws }
+        case 'complete': {
+          const item = tasks.find((entry) => entry.id === taskId)
+          if (!item) return { success: false, error: 'Tarefa não encontrada.', workspace: ws }
+          if (item.status !== 'completed') {
+            item.status = 'completed'
+            item.completedAt = new Date().toISOString()
+            await this._saveTaskStore(store)
+          }
+          return { success: true, action: 'complete', task: structuredClone(item), workspace: ws }
+        }
+        case 'update': {
+          const item = tasks.find((entry) => entry.id === taskId)
+          if (!item) return { success: false, error: 'Tarefa não encontrada.', workspace: ws }
+          const patch = {}
+          if (task?.title !== undefined) {
+            const title = typeof task.title === 'string' ? task.title.trim() : ''
+            if (!title || title.length > 200) throw new TypeError('Título deve conter entre 1 e 200 caracteres.')
+            patch.title = title
+          }
+          if (task?.description !== undefined) {
+            if (typeof task.description !== 'string' || task.description.length > 2_000) {
+              throw new TypeError('Descrição deve ser texto com até 2.000 caracteres.')
+            }
+            patch.description = task.description.trim()
+          }
+          if (task?.dueDate !== undefined) {
+            const dueDate = task.dueDate ? String(task.dueDate).trim() : null
+            if (dueDate) {
+              const parsedDate = new Date(dueDate + 'T00:00:00.000Z')
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) ||
+                  !Number.isFinite(parsedDate.getTime()) ||
+                  parsedDate.toISOString().slice(0, 10) !== dueDate) {
+                throw new TypeError('dueDate deve ser uma data válida no formato YYYY-MM-DD.')
+              }
+            }
+            patch.dueDate = dueDate
+          }
+          if (task?.priority !== undefined) {
+            if (!['low', 'medium', 'high'].includes(task.priority)) {
+              throw new TypeError('Prioridade deve ser low, medium ou high.')
+            }
+            patch.priority = task.priority
+          }
+          if (Object.keys(patch).length === 0) throw new TypeError('Informe ao menos um campo para atualizar.')
+          if (containsSensitiveTaskData(Object.values(patch).join(' '))) {
+            throw new TypeError('Tarefas não podem armazenar senhas, tokens, chaves ou outros dados sensíveis.')
+          }
+          Object.assign(item, patch, { updatedAt: new Date().toISOString() })
+          await this._saveTaskStore(store)
+          return { success: true, action: 'update', task: structuredClone(item), workspace: ws }
+        }
+        case 'delete': {
+          const index = tasks.findIndex((entry) => entry.id === taskId)
+          if (index === -1) return { success: false, error: 'Tarefa não encontrada.', workspace: ws }
+          const [removed] = tasks.splice(index, 1)
+          await this._saveTaskStore(store)
+          return { success: true, action: 'delete', task: structuredClone(removed), workspace: ws }
+        }
+        case 'list':
+        default: {
+          const now = new Date()
+          const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
+          const priorityRank = { high: 0, medium: 1, low: 2 }
+          const sortedTasks = [...tasks].sort((left, right) => {
+            if (left.status !== right.status) return left.status === 'pending' ? -1 : 1
+            const priorityDifference = priorityRank[left.priority] - priorityRank[right.priority]
+            if (priorityDifference !== 0) return priorityDifference
+            if (left.dueDate && right.dueDate) return left.dueDate.localeCompare(right.dueDate)
+            if (left.dueDate) return -1
+            if (right.dueDate) return 1
+            return left.createdAt.localeCompare(right.createdAt)
+          })
+          const pending = tasks.filter((item) => item.status === 'pending')
+          return {
+            success: true,
+            workspace: ws,
+            count: tasks.length,
+            summary: {
+              pending: pending.length,
+              completed: tasks.length - pending.length,
+              overdue: pending.filter((item) => item.dueDate && item.dueDate < today).length,
+              dueToday: pending.filter((item) => item.dueDate === today).length,
+            },
+            tasks: structuredClone(sortedTasks),
+          }
+        }
       }
-      case 'complete': {
-        const item = tasks.find(t => t.id === taskId)
-        if (!item) return { success: false, error: 'Tarefa não encontrada.' }
-        item.status = 'completed'
-        item.completedAt = new Date().toISOString()
-        return { success: true, action: 'complete', task: item, workspace: ws }
-      }
-      case 'delete': {
-        const idx = tasks.findIndex(t => t.id === taskId)
-        if (idx === -1) return { success: false, error: 'Tarefa não encontrada.' }
-        const removed = tasks.splice(idx, 1)[0]
-        return { success: true, action: 'delete', task: removed, workspace: ws }
-      }
-      case 'list':
-      default: {
-        return { success: true, workspace: ws, count: tasks.length, tasks }
-      }
-    }
+    })
   }
 
   /**
@@ -371,13 +578,13 @@ export function createPracticalToolDefinitions(options = {}) {
     },
     {
       name: 'manage_tasks',
-      description: 'Gerencia tarefas, afazeres e lembretes com isolamento de workspace (add, list, complete, delete).',
+      description: 'Gerencia tarefas persistentes e isoladas por workspace (add, list, update, complete, delete).',
       inputSchema: z.object({
-        action: z.enum(['list', 'add', 'complete', 'delete']).default('list'),
+        action: z.enum(['list', 'add', 'update', 'complete', 'delete']).default('list'),
         workspace: z.string().default('personal'),
         task: z.object({
-          title: z.string(),
-          description: z.string().optional(),
+          title: z.string().max(200).optional(),
+          description: z.string().max(2_000).optional(),
           dueDate: z.string().optional(),
           priority: z.enum(['low', 'medium', 'high']).optional(),
         }).optional(),

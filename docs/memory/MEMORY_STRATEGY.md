@@ -59,3 +59,11 @@ O método `MemoryManager.contains_sensitive_data()` analisa todo texto antes da 
 - O método `backup_database()` utiliza a API nativa de backup do SQLite (`source.backup(destination)`), gerando cópias pontuais e consistentes sem travar as operações de leitura dos agentes.
 - Cada backup é verificado imediatamente através de `PRAGMA quick_check`. Cópias corrompidas são excluídas na hora.
 - Backups são armazenados com carimbo de data/hora ISO UTC em subdiretório local dedicado `backups/`, preservando sempre os históricos anteriores.
+
+### Persistência operacional de tarefas (30/11/2026)
+
+A ferramenta `manage_tasks` agora mantém tarefas entre reinicializações do JARVIS em `%USERPROFILE%\.jarvis\tasks.json`. Cada workspace é uma coleção separada. Operações suportadas: `add`, `list`, `update`, `complete` e `delete`.
+
+Controles: máximo de 100 workspaces, 1.000 tarefas por workspace, título até 200 caracteres, descrição até 2.000 caracteres, datas ISO validadas, prioridade enumerada, serialização de gravações no mesmo processo e escrita atômica. Se o JSON estiver inválido, a operação falha sem sobrescrever o arquivo.
+
+**Limite conhecido:** o lock é por processo Node. Para múltiplas instâncias independentes do JARVIS gravando simultaneamente no mesmo arquivo, a próxima evolução deve migrar essa store para SQLite com transações e constraints.

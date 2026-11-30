@@ -129,3 +129,45 @@ test('JarvisAgentCoordinator filtra ferramentas adequadas para cada especialista
   assert.ok(homeToolNames.includes('home_assistant_status'))
   assert.ok(!homeToolNames.includes('basic_calculator'))
 })
+
+test('JarvisAgentCoordinator libera ferramentas práticas para Developer, System e Planner sem ampliar outros perfis', () => {
+  const coordinator = new JarvisAgentCoordinator()
+  const tools = [
+    { name: 'search_document' },
+    { name: 'analyze_project_code' },
+    { name: 'code_review' },
+    { name: 'compare_texts' },
+    { name: 'export_report' },
+    { name: 'network_diagnostic' },
+    { name: 'get_activity_report' },
+    { name: 'manage_tasks' },
+    { name: 'execute_plan' },
+    { name: 'home_assistant_control' },
+  ]
+
+  const developer = coordinator.coordinateTurn({
+    userMessage: 'Revise o código e compare os arquivos do projeto.',
+    availableTools: tools,
+  })
+  assert.ok(developer.filteredTools.some((tool) => tool.name === 'analyze_project_code'))
+  assert.ok(developer.filteredTools.some((tool) => tool.name === 'code_review'))
+  assert.ok(!developer.filteredTools.some((tool) => tool.name === 'manage_tasks'))
+
+  const system = coordinator.coordinateTurn({
+    userMessage: 'Diagnostique a rede e os recursos de CPU.',
+    availableTools: tools,
+  })
+  assert.ok(system.filteredTools.some((tool) => tool.name === 'network_diagnostic'))
+  assert.ok(system.filteredTools.some((tool) => tool.name === 'get_activity_report'))
+  assert.ok(!system.filteredTools.some((tool) => tool.name === 'home_assistant_control'))
+
+  const planner = coordinator.coordinateTurn({
+    userMessage: 'Crie um plano de etapas e organize minhas tarefas.',
+    availableTools: tools,
+  })
+  assert.ok(planner.filteredTools.some((tool) => tool.name === 'manage_tasks'))
+  assert.ok(planner.filteredTools.some((tool) => tool.name === 'execute_plan'))
+
+  assert.equal(coordinator.getAgent(SPECIALIZED_AGENT_TYPES.DEVELOPER).roleDescription.length > 0, true)
+  assert.equal(coordinator.getAgent('unknown-agent'), null)
+})

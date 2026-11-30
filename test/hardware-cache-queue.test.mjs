@@ -109,3 +109,74 @@ test('TaskQueue: valida limites de concorrência e tipo de tarefa', async () => 
   const queue = new TaskQueue()
   await assert.rejects(queue.enqueue('not-a-function'), /taskFn/)
 })
+
+test('TaskQueue: cancela tarefas pendentes sem executar nem bloquear a fila', async () => {
+  const queue = new TaskQueue({ maxConcurrency: 1, maxQueueLength: 3 })
+  let releaseActive
+  const activeGate = new Promise((resolve) => { releaseActive = resolve })
+  const controller = new AbortController()
+  let cancelledTaskExecuted = false
+
+  const active = queue.enqueue(() => activeGate, 'active')
+  const cancelled = queue.enqueue(
+    async () => {
+      cancelledTaskExecuted = true
+      return 'should-not-run'
+    },
+    'cancelled',
+    { signal: controller.signal },
+  )
+  const waiting = queue.enqueue(async () => 'waiting', 'waiting')
+
+  controller.abort()
+  await assert.rejects(cancelled, (error) => error.name === 'AbortError')
+  assert.equal(queue.getQueueLength(), 1)
+  assert.equal(cancelledTaskExecuted, false)
+
+  releaseActive('active')
+  assert.deepEqual(await Promise.all([active, waiting]), ['active', 'waiting'])
+  assert.equal(queue.getStats().totalCancelled, 1)
+  assert.equal(queue.getStats().totalProcessed, 2)
+  assert.equal(queue.getStats().activeWorkers, 0)
+})
+
+test('TaskQueue: rejeita imediatamente sinais já abortados e contabiliza cancelamentos', async () => {
+  const queue = new TaskQueue()
+  const controller = new AbortController()
+  controller.abort()
+
+  await assert.rejects(
+    queue.enqueue(async () => 'never', 'already-cancelled', { signal: controller.signal }),
+    (error) => error.name === 'AbortError',
+  )
+
+  assert.equal(queue.getQueueLength(), 0)
+  assert.equal(queue.getStats().totalCancelled, 1)
+  assert.equal(queue.getStats().totalProcessed, 0)
+})
+
+test('TaskQueue: propaga cancelamento de tarefa ativa e mantém a fila saudável', async () => {
+  const queue = new TaskQueue({ maxConcurrency: 1, maxQueueLength: 2 })
+  const controller = new AbortController()
+  const active = queue.enqueue(
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      if (controller.signal.aborted) {
+        const error = new Error('Execução cancelada.')
+        error.name = 'AbortError'
+        throw error
+      }
+      return 'unexpected'
+    },
+    'active-cancellable',
+    { signal: controller.signal },
+  )
+  const next = queue.enqueue(async () => 'next', 'next')
+
+  controller.abort()
+  await assert.rejects(active, (error) => error.name === 'AbortError')
+  assert.equal(await next, 'next')
+  assert.equal(queue.getStats().totalCancelled, 1)
+  assert.equal(queue.getStats().activeWorkers, 0)
+})
+

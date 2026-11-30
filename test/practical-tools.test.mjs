@@ -57,11 +57,12 @@ test('PracticalTools.analyzeProjectCode: conta arquivos e extensoes', async () =
   assert.equal(stats.extensionCounts['.txt'], 1)
 })
 
-test('PracticalTools.manageTasks: suporta ciclo completo add, list, complete, delete com workspace', () => {
-  const tools = new PracticalTools({ baseDir: testDir })
+test('PracticalTools.manageTasks: suporta ciclo completo add, list, complete, delete com workspace', async () => {
+  const taskStorePath = path.join(testDir, '.jarvis', 'tasks.json')
+  const tools = new PracticalTools({ baseDir: testDir, taskStorePath })
 
   // 1. Add
-  const addRes = tools.manageTasks({
+  const addRes = await tools.manageTasks({
     action: 'add',
     workspace: 'development',
     task: { title: 'Implementar testes', priority: 'high' }
@@ -71,16 +72,28 @@ test('PracticalTools.manageTasks: suporta ciclo completo add, list, complete, de
   const taskId = addRes.task.id
 
   // 2. List
-  const listRes = tools.manageTasks({ action: 'list', workspace: 'development' })
+  const listRes = await tools.manageTasks({ action: 'list', workspace: 'development' })
   assert.equal(listRes.count >= 1, true)
+  assert.equal(listRes.summary.pending >= 1, true)
+  assert.equal(listRes.summary.completed, 0)
 
-  // 3. Complete
-  const compRes = tools.manageTasks({ action: 'complete', workspace: 'development', taskId })
+  // 3. Update
+  const updateRes = await tools.manageTasks({
+    action: 'update',
+    workspace: 'development',
+    taskId,
+    task: { title: 'Implementar testes de integração', priority: 'high' },
+  })
+  assert.equal(updateRes.success, true)
+  assert.equal(updateRes.task.title, 'Implementar testes de integração')
+
+  // 4. Complete
+  const compRes = await tools.manageTasks({ action: 'complete', workspace: 'development', taskId })
   assert.equal(compRes.success, true)
   assert.equal(compRes.task.status, 'completed')
 
-  // 4. Delete
-  const delRes = tools.manageTasks({ action: 'delete', workspace: 'development', taskId })
+  // 5. Delete
+  const delRes = await tools.manageTasks({ action: 'delete', workspace: 'development', taskId })
   assert.equal(delRes.success, true)
 })
 
@@ -138,4 +151,64 @@ test('PracticalTools.exportReport: grava arquivo Markdown seguro', async () => {
   const savedContent = await fs.readFile(path.join(testDir, 'reports/audit.md'), 'utf8')
   assert.ok(savedContent.includes('# Auditoria de Teste'))
   assert.ok(savedContent.includes('Tudo funcionando perfeitamente.'))
+})
+
+test('PracticalTools.manageTasks: mantém tarefas após reinicializar a instância e isola workspaces', async () => {
+  const taskStorePath = path.join(testDir, '.jarvis', 'persistent-tasks.json')
+  const firstInstance = new PracticalTools({ baseDir: testDir, taskStorePath })
+  const created = await firstInstance.manageTasks({
+    action: 'add',
+    workspace: 'studio_rk',
+    task: { title: 'Revisar agenda', description: 'Confirmar horários', dueDate: '2026-12-01', priority: 'high' },
+  })
+
+  const secondInstance = new PracticalTools({ baseDir: testDir, taskStorePath })
+  const persisted = await secondInstance.manageTasks({ action: 'list', workspace: 'studio_rk' })
+  const isolated = await secondInstance.manageTasks({ action: 'list', workspace: 'development' })
+
+  assert.equal(persisted.count, 1)
+  assert.equal(persisted.tasks[0].id, created.task.id)
+  assert.equal(persisted.tasks[0].dueDate, '2026-12-01')
+  assert.equal(isolated.count, 0)
+})
+
+test('PracticalTools.manageTasks: serializa gravações concorrentes e valida entrada', async () => {
+  const taskStorePath = path.join(testDir, '.jarvis', 'concurrent-tasks.json')
+  const tools = new PracticalTools({ baseDir: testDir, taskStorePath })
+  const results = await Promise.all(
+    Array.from({ length: 20 }, (_, index) => tools.manageTasks({
+      action: 'add',
+      workspace: 'development',
+      task: { title: 'Tarefa ' + index },
+    })),
+  )
+  const list = await tools.manageTasks({ action: 'list', workspace: 'development' })
+
+  assert.equal(results.every((result) => result.success), true)
+  assert.equal(list.count, 20)
+  await assert.rejects(
+    () => tools.manageTasks({ action: 'add', workspace: '../outside', task: { title: 'Inválida' } }),
+    /workspace deve conter/,
+  )
+  await assert.rejects(
+    () => tools.manageTasks({ action: 'add', workspace: 'development', task: { title: 'Data inválida', dueDate: '2026-02-30' } }),
+    /dueDate deve ser uma data válida/,
+  )
+  await assert.rejects(
+    () => tools.manageTasks({ action: 'add', workspace: 'development', task: { title: 'api_key=sk_live_1234567890abcdef' } }),
+    /não podem armazenar/,
+  )
+})
+
+test('PracticalTools.manageTasks: não sobrescreve arquivo persistente corrompido', async () => {
+  const taskStorePath = path.join(testDir, '.jarvis', 'corrupt-tasks.json')
+  await fs.mkdir(path.dirname(taskStorePath), { recursive: true })
+  await fs.writeFile(taskStorePath, '{invalid-json', 'utf8')
+  const tools = new PracticalTools({ baseDir: testDir, taskStorePath })
+
+  await assert.rejects(
+    () => tools.manageTasks({ action: 'add', workspace: 'personal', task: { title: 'Não sobrescrever' } }),
+    /corrompido/,
+  )
+  assert.equal(await fs.readFile(taskStorePath, 'utf8'), '{invalid-json')
 })

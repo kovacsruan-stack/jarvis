@@ -4,18 +4,25 @@
  */
 
 export class FactVerifierEngine {
-  constructor(_options = {}) {
-    // Fatos de hardware e arquitetura imutaveis conhecidos
-    this.immutableFacts = new Map([
-      ['gpu_model', 'NVIDIA GeForce GTX 1650'],
-      ['gpu_vram_mb', 4096],
-      ['cpu_model', 'Intel Core i5-9300HF'],
-      ['cpu_cores', 4],
-      ['cpu_threads', 8],
-      ['cost_policy', 'FREE_ONLY_MODE_ZERO_COST'],
-      ['security_policy', 'R0_TO_R4_STRICT'],
-      ['workspaces', ['personal', 'ads', 'development', 'treinador_ruan', 'studio_rk']]
-    ]);
+  constructor(options = {}) {
+    const stableFacts = {
+      cost_policy: 'FREE_ONLY_MODE_ZERO_COST',
+      security_policy: 'R0_TO_R4_STRICT',
+      workspaces: ['personal', 'ads', 'development', 'treinador_ruan', 'studio_rk'],
+      ...(options.hardwareProfile || {}),
+      ...(options.immutableFacts || {}),
+    }
+    this.immutableFacts = new Map(Object.entries(stableFacts))
+  }
+
+  setHardwareProfile(profile = {}) {
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+      throw new TypeError('hardwareProfile deve ser um objeto.')
+    }
+    for (const [key, value] of Object.entries(profile)) {
+      if (value === null) this.immutableFacts.delete(key)
+      else if (value !== undefined) this.immutableFacts.set(key, value)
+    }
   }
 
   /**
@@ -83,20 +90,33 @@ export class FactVerifierEngine {
     const conflicts = [];
     const lower = proposedText.toLowerCase();
 
-    // 1. Checagem contra fatos imutaveis do sistema JARVIS
-    // Ex: VRAM da GTX 1650
-    if (/gtx 1650.*(8gb|12gb|16gb|24gb)|(8|12|16|24)\s*gb.*vram/i.test(lower)) {
-      conflicts.push({
-        type: 'hardware_spec_contradiction',
-        field: 'gpu_vram',
-        expected: '4096 MB (4GB)',
-        foundInText: 'Afirmou valor de VRAM incompativel com a GTX 1650',
-        severity: 'HIGH'
-      });
+    // Hardware só é considerado fato quando veio de um perfil de máquina atual.
+    const gpuModel = this.immutableFacts.get('gpu_model')
+    const gpuVramMiB = Number(this.immutableFacts.get('gpu_vram_mb'))
+    if (gpuModel && Number.isFinite(gpuVramMiB) && gpuVramMiB > 0) {
+      const modelText = String(gpuModel).toLowerCase()
+      const modelAlias = modelText.split(/\s+/).slice(-2).join(' ')
+      const mentionsConfiguredGpu = lower.includes(modelText) || (modelAlias && lower.includes(modelAlias))
+      const vramMatch = lower.match(/(\d+(?:[.,]\d+)?)\s*gb\s*(?:de\s*)?vram|vram\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*gb/i)
+      const claimedVramGb = vramMatch
+        ? Number((vramMatch[1] || vramMatch[2]).replace(',', '.'))
+        : Number.NaN
+      const expectedVramGb = gpuVramMiB / 1024
+
+      if (mentionsConfiguredGpu && Number.isFinite(claimedVramGb) &&
+          Math.abs(claimedVramGb - expectedVramGb) > 0.5) {
+        conflicts.push({
+          type: 'hardware_spec_contradiction',
+          field: 'gpu_vram',
+          expected: `${gpuVramMiB} MiB (${expectedVramGb.toFixed(1)} GB)`,
+          foundInText: 'Afirmou valor de VRAM incompatível com o perfil de GPU configurado',
+          severity: 'HIGH'
+        })
+      }
     }
 
     // Ex: Modelo de custos
-    if (/assinatura paga|custo da api do gemini|comprar creditos openai/i.test(lower)) {
+    if (/(?:recomendo|sugiro|compre|contrate|assine|pague|ative)\b.{0,60}\b(?:assinatura paga|creditos?\s+(?:da\s+)?api|api\s+paga)/i.test(lower)) {
       conflicts.push({
         type: 'policy_contradiction',
         field: 'cost_policy',

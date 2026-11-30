@@ -164,3 +164,16 @@ test('JARVIS pywinauto metadata remains blocked until the turn is guaranteed loc
   assert.equal(decideTool('mcp__jarvis_pywinauto__inspect_window'), false)
   assert.equal(decideTool('mcp__jarvis_pywinauto__click'), false)
 })
+
+test('local tools require write mode for task mutations, app launch and report export', () => {
+  assert.equal(allowed('mcp__jarvis__manage_tasks', { action: 'list' }), true)
+  assert.equal(allowed('mcp__jarvis__manage_tasks', {}), true)
+  for (const action of ['add', 'update', 'complete', 'delete']) {
+    assert.equal(allowed('mcp__jarvis__manage_tasks', { action }), false, action + ' must be blocked in read-only mode')
+    assert.equal(allowed('mcp__jarvis__manage_tasks', { action }, true), true, action + ' must work with writes enabled')
+  }
+  assert.equal(allowed('mcp__jarvis__export_report', { targetFile: 'report.md' }), false)
+  assert.equal(allowed('mcp__jarvis__export_report', { targetFile: 'report.md' }, true), true)
+  assert.equal(allowed('mcp__jarvis__open_app', { target: 'notepad' }), false)
+  assert.equal(allowed('mcp__jarvis__open_app', { target: 'notepad' }, true), true)
+})

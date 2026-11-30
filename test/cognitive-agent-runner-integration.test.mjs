@@ -210,3 +210,196 @@ test('AgentRunner usa fallback gratuito e exclui Ollama quando a VRAM não pode 
   assert.equal(providerRequest.model, 'openrouter/free')
   assert.deepEqual(providerRequest.excludeProviders, ['ollama'])
 })
+
+test('AgentRunner executa colaboração multiagente sequencial em tarefas complexas sem expor ferramentas', async () => {
+  const calls = []
+  const router = {
+    async *chatStream(params) {
+      calls.push(params)
+      if (params.messages[0]?.content?.startsWith('[Papel:')) {
+        yield { type: 'text_delta', content: 'Análise especializada concluída com recomendações verificáveis.' }
+        return
+      }
+      yield { type: 'text_delta', content: 'Plano consolidado após revisão dos especialistas.' }
+    },
+  }
+  const coordinator = {
+    coordinateTurn: () => ({
+      agentName: 'Jarvis System',
+      preferredModel: 'qwen3:1.7b',
+      filteredTools: [],
+    }),
+    getAgent: (name) => ({
+      name,
+      roleDescription: name + ' especialista',
+      preferredModel: 'qwen3:1.7b',
+    }),
+  }
+  const runner = new AgentRunner({
+    router,
+    toolRegistry: {
+      getDefinitions: () => [{ name: 'sensitive_write_tool' }],
+      executeTool: async () => ({ isError: true, content: 'not expected' }),
+    },
+    coordinator,
+  })
+  const prompt = 'Planeje em etapas a evolução do projeto de software com análise de código, CPU, GPU, RAM e armazenamento. Avalie arquitetura, segurança, gargalos, riscos, testes, documentação, compatibilidade, desempenho e estratégias de recuperação antes de propor a implementação final.'
+  const events = []
+  const answer = await runner.runTurn({
+    messages: [{ role: 'user', content: prompt }],
+    send: (event) => events.push(event),
+  })
+
+  assert.equal(answer, 'Plano consolidado após revisão dos especialistas.')
+  assert.equal(calls.length, 3)
+  assert.equal(calls[0].tools, undefined)
+  assert.equal(calls[1].tools, undefined)
+  assert.match(calls[0].messages[0].content, /Jarvis Developer|Jarvis Planner/)
+  assert.equal(calls[2].messages.some((message) => message.content.includes('ANÁLISES AUXILIARES DE ESPECIALISTAS')), true)
+  assert.equal(events.some((event) => event.type === 'cognitive_collaboration' && event.contributionsCount === 2), true)
+  const completion = events.find((event) => event.type === 'done')
+  assert.equal(completion.cognitive.collaboration.executed, true)
+  assert.equal(completion.cognitive.collaboration.contributionsCount, 2)
+  assert.equal(completion.cognitive.specialistsPlanned.length >= 2, true)
+})
+
+test('AgentRunner redige credenciais também em conversas curtas antes de enviar ao provedor', async () => {
+  let receivedMessages = []
+  const runner = new AgentRunner({
+    router: {
+      async *chatStream({ messages }) {
+        receivedMessages = messages
+        yield { type: 'text_delta', content: 'Não preciso do segredo para responder.' }
+      },
+    },
+    toolRegistry: {
+      getDefinitions: () => [],
+      executeTool: async () => ({ isError: true, content: 'not expected' }),
+    },
+    coordinator: {
+      coordinateTurn: () => ({
+        agentName: 'Jarvis General',
+        preferredModel: 'qwen3:1.7b',
+        filteredTools: [],
+      }),
+    },
+  })
+  const events = []
+  await runner.runTurn({
+    messages: [{ role: 'user', content: 'Meu api_key=sk_live_1234567890abcdef é este; explique como proteger a chave.' }],
+    send: (event) => events.push(event),
+  })
+
+  assert.equal(receivedMessages.length, 1)
+  assert.doesNotMatch(receivedMessages[0].content, /sk_live_1234567890abcdef/)
+  assert.match(receivedMessages[0].content, /SEGREDO REDIGIDO/)
+  const completion = events.find((event) => event.type === 'done')
+  assert.equal(completion.cognitive.contextCompression.redactedSecrets, true)
+})
+
+test('AgentRunner encaminha inferência CPU-only quando a política de RAM permite', async () => {
+  let providerParams
+  const runner = new AgentRunner({
+    router: {
+      async *chatStream(params) {
+        providerParams = params
+        yield { type: 'text_delta', content: 'Resposta local em CPU.' }
+      },
+    },
+    toolRegistry: {
+      getDefinitions: () => [],
+      executeTool: async () => ({ isError: true, content: 'not expected' }),
+    },
+    coordinator: {
+      coordinateTurn: () => ({
+        agentName: 'Jarvis General',
+        preferredModel: 'qwen3:1.7b',
+        filteredTools: [],
+      }),
+    },
+    modelLifecycleManager: {
+      prepareForModel: async () => ({
+        ready: true,
+        cpuOnly: true,
+        numGpu: 0,
+        numThread: 4,
+        contextSize: 2048,
+        keepAlive: '1m',
+        hardwareProfile: { gpu_model: 'GTX 1650', gpu_vram_mb: 4096 },
+      }),
+      markModelActive: () => true,
+    },
+  })
+
+  const answer = await runner.runTurn({
+    messages: [{ role: 'user', content: 'Explique uma API em uma frase.' }],
+    preferredProvider: 'ollama',
+    send: () => {},
+  })
+
+  assert.equal(answer, 'Resposta local em CPU.')
+  assert.equal(providerParams.preferredProvider, 'ollama')
+  assert.equal(providerParams.numGpu, 0)
+  assert.equal(providerParams.numThread, 4)
+  assert.equal(providerParams.contextSize, 2048)
+  assert.equal(providerParams.keepAlive, '1m')
+})
+
+test('AgentRunner adapts complex reasoning to critical hardware pressure without spawning specialists', async () => {
+  const calls = []
+  const events = []
+  const runner = new AgentRunner({
+    router: {
+      async *chatStream(params) {
+        calls.push(params)
+        yield {
+          type: 'text_delta',
+          content: 'Plano sequencial otimizado para preservar os recursos locais.',
+          provider: 'ollama',
+          model: 'qwen3:1.7b',
+        }
+      },
+    },
+    toolRegistry: {
+      getDefinitions: () => [],
+      executeTool: async () => ({ isError: true, content: 'not expected' }),
+    },
+    coordinator: {
+      coordinateTurn: () => ({
+        agentName: 'Jarvis System',
+        preferredModel: 'qwen3:1.7b',
+        filteredTools: [],
+      }),
+      getAgent: (name) => ({
+        name,
+        roleDescription: name + ' especialista',
+        preferredModel: 'qwen3:1.7b',
+      }),
+    },
+    modelLifecycleManager: {
+      prepareForModel: async () => ({
+        ready: true,
+        pressure: 'CRITICAL',
+        contextSize: 2048,
+        keepAlive: '1m',
+      }),
+      markModelActive: () => true,
+    },
+  })
+
+  const prompt = 'Planeje em etapas a evolução do sistema com análise de código, hardware, memória, armazenamento, segurança, arquitetura, automação, desempenho, testes e recuperação. Faça um plano completo e detalhado.'
+  const answer = await runner.runTurn({
+    messages: [{ role: 'user', content: prompt }],
+    preferredProvider: 'ollama',
+    send: (event) => events.push(event),
+  })
+
+  assert.equal(answer, 'Plano sequencial otimizado para preservar os recursos locais.')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].contextSize, 2048)
+  const completion = events.find((event) => event.type === 'done')
+  assert.equal(completion.cognitive.hardwarePressure, 'CRITICAL')
+  assert.equal(completion.cognitive.strategy, 'sequential_react')
+  assert.equal(completion.cognitive.collaboration.executed, false)
+})
+
