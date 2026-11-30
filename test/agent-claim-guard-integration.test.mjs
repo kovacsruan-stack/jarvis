@@ -23,7 +23,9 @@ function createRunner({ toolResult, finalText = 'O e-mail foi enviado com sucess
   }
 
   const toolRegistry = {
-    getDefinitions: () => [],
+    getDefinitions: () => toolResult === undefined
+      ? []
+      : [{ name: 'mcp__composio__GMAIL_SEND_EMAIL', description: 'Enviar e-mail', inputSchema: {} }],
     executeTool: async () => toolResult,
   }
 

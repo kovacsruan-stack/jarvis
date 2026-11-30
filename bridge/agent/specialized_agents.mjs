@@ -32,6 +32,7 @@ export const AGENT_SPECIFICATIONS = Object.freeze({
     preferredModel: 'qwen2.5-coder:3b',
     relevantTools: [
       'search_file',
+      'code_review',
       'analyze_text',
       'display',
     ],
@@ -112,7 +113,8 @@ const MEMORY_PATTERNS = /\b(?:lembra|lembre|lembrar|guarde|mem[oó]ria|esque[cç
 const SYSTEM_PATTERNS = /\b(?:hardware|cpu|ram|mem[oó]ria\s+do\s+pc|vram|temperatura\s+da\s+gpu|placa\s+de\s+v[ií]deo|gtx\s*1650|disco|ssd|processos|espa[cç]o\s+livre|ollama\s+status|modelos\s+carregados|abrir\s+calculadora|abrir\s+bloco\s+de\s+notas)\b/i
 const PLANNER_PATTERNS = /\b(?:plano|planeje|etapas|tarefas?\s+compostas?|passo\s+a\s+passo|dag|execu[cç][aã]o\s+de\s+plano|status\s+do\s+plano)\b/i
 const ANALYST_PATTERNS = /(?:%|r\$|\b(?:juros|aporte|investimento|investir|porcentagem|percentual|margem|receita|lucro|faturamento|rendimento|calculadora|c[aá]lculo|m[eé]dia|hipotenusa|catetos?|raiz\s+quadrada|quil[oô]metros?|milhas?|fahrenheit|celsius|converter|diferen[cç]a\s+entre\s+datas?)\b)/i
-const DEVELOPER_PATTERNS = /\b(?:c[oó]digo|fun[cç][aã]o|typescript|javascript|python|bug|debug|depurar|depura[cç][aã]o|refatora|refatorar|classe|interface|algoritmo|script|programa[cç][aã]o|software|compil|npm|testes?\s+unit[aá]rios?|solid|big\s*o|backend|frontend|regex|express|api\s+rest|estruturas?\s+de\s+dados|html|css|sql|banco\s+de\s+dados|git)\b/i
+const DEVELOPER_PATTERNS = /\b(?:c[oó]digo|fun[cç][aã]o|typescript|javascript|python|bug|debug|depurar|depura[cç][aã]o|refatora|refatorar|classe|interface|algoritmo|script|programa[cç][aã]o|software|compil|npm|testes?\s+unit[aá]rios?|solid|big\s*o|backend|frontend|regex|express|api\s+rest|estruturas?\s+de\s+dados|html|css|sql|git)\b/i
+const DATABASE_IMPLEMENTATION_PATTERNS = /\b(?:crie|implemente|configure|modele|migra(?:r|ção)?|conecte|otimize|escreva|execute|construa)\b.{0,50}\b(?:banco\s+de\s+dados|database|postgres(?:ql)?|mysql|sqlite|mongodb|schema|query)\b|\b(?:postgresql|mysql|sqlite|mongodb|prisma|typeorm|drizzle)\b/i
 
 /**
  * Classifica a mensagem do usuário e seleciona o agente especialista adequado
@@ -126,7 +128,7 @@ export function routeToSpecializedAgent(text = '', history = []) {
   if (SYSTEM_PATTERNS.test(clean)) return SPECIALIZED_AGENT_TYPES.SYSTEM
   if (PLANNER_PATTERNS.test(clean)) return SPECIALIZED_AGENT_TYPES.PLANNER
   if (ANALYST_PATTERNS.test(clean)) return SPECIALIZED_AGENT_TYPES.ANALYST
-  if (DEVELOPER_PATTERNS.test(clean)) return SPECIALIZED_AGENT_TYPES.DEVELOPER
+  if (DEVELOPER_PATTERNS.test(clean) || DATABASE_IMPLEMENTATION_PATTERNS.test(clean)) return SPECIALIZED_AGENT_TYPES.DEVELOPER
 
   // Contexto de continuidade
   if (history && history.length > 0) {
@@ -160,7 +162,9 @@ export class JarvisAgentCoordinator {
 
     // Filtra ferramentas relevantes para este especialista para manter o contexto enxuto
     const relevantNames = new Set(spec.relevantTools)
-    const filteredTools = availableTools.filter((tool) => relevantNames.has(tool.name))
+    const filteredTools = selectedAgentType === SPECIALIZED_AGENT_TYPES.GENERAL
+      ? availableTools
+      : availableTools.filter((tool) => relevantNames.has(tool.name))
 
     return {
       agentType: selectedAgentType,
@@ -168,7 +172,7 @@ export class JarvisAgentCoordinator {
       agentName: spec.name,
       description: spec.description,
       preferredModel: spec.preferredModel,
-      filteredTools: filteredTools.length > 0 ? filteredTools : availableTools,
+      filteredTools,
       totalToolsAvailable: availableTools.length,
       filteredToolsCount: filteredTools.length,
     }

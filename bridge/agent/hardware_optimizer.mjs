@@ -4,7 +4,7 @@
 
 import os from 'node:os'
 import { statfs } from 'node:fs/promises'
-import { getCpuUsagePercent, getNvidiaGpuResources, getLocalAiRuntime } from './assistant_tools.mjs'
+import { getCpuUsagePercent, getNvidiaGpuResources, getLocalAiRuntime, getWindowsPagefileUsage } from './assistant_tools.mjs'
 
 export const HARDWARE_PROFILE = Object.freeze({
   cpuModel: 'Intel Core i5-9300HF',
@@ -76,7 +76,7 @@ export class HardwareResourceManager {
     cpuProbe = getCpuUsagePercent,
     ollamaProbe = getLocalAiRuntime,
     memoryProbe = () => ({ totalBytes: os.totalmem(), freeBytes: os.freemem() }),
-    pagefileProbe = null,
+    pagefileProbe = getWindowsPagefileUsage,
   } = {}) {
     this.cwd = cwd
     this.gpuProbe = gpuProbe
@@ -114,10 +114,13 @@ export class HardwareResourceManager {
       diskInfo = null
     }
 
-    const [gpuResult, cpuUsagePercent, ollamaRuntime] = await Promise.all([
+    const [gpuResult, cpuUsagePercent, ollamaRuntime, virtualMemory] = await Promise.all([
       this.gpuProbe().catch(() => ({ available: false, devices: [] })),
       this.cpuProbe().catch(() => null),
       this.ollamaProbe().catch(() => ({ status: 'unavailable', runningModels: [] })),
+      this.pagefileProbe
+        ? this.pagefileProbe().catch(() => ({ available: false, reason: 'query_failed', files: [] }))
+        : Promise.resolve(null),
     ])
 
     const primaryGpu = gpuResult?.devices?.[0] || null
@@ -129,15 +132,6 @@ export class HardwareResourceManager {
       memoryUsedPercent,
       vramUsedPercent,
     })
-
-    let virtualMemory = null
-    if (this.pagefileProbe) {
-      try {
-        virtualMemory = await this.pagefileProbe()
-      } catch {
-        virtualMemory = null
-      }
-    }
 
     const snapshot = {
       timestamp: new Date().toISOString(),
@@ -258,27 +252,93 @@ export class ModelLifecycleManager {
 
     const snapshot = await this.resourceManager.getSnapshot()
     const running = snapshot.ollama.runningModels || []
-    const runningOtherModels = running.filter((m) => m.name !== targetModel)
+    const runningOtherModels = running.filter((model) => model.name !== targetModel)
+    const managedPreviousModels = this.currentlyLoadedModel
+      ? runningOtherModels.filter((model) => model.name === this.currentlyLoadedModel)
+      : []
+    const targetModelInfo = (snapshot.ollama.installedModels || [])
+      .find((model) => model.name === targetModel)
 
-    // Se temos mais de um modelo carregado ou um modelo diferente sob pressão alta de VRAM (> 80%),
-    // descarregamos o modelo não utilizado para evitar que o driver aloque VRAM compartilhada na RAM.
-    if (runningOtherModels.length > 0 && snapshot.gpu.vramUsedPercent >= 75) {
-      for (const other of runningOtherModels) {
-        try {
-          await this.unloadModel(other.name)
-        } catch {
-          // Descarte seguro de erro de descarregamento
-        }
+    if (snapshot.ollama.status !== 'online' || !targetModelInfo) {
+      return {
+        ready: true,
+        managed: false,
+        contextSize: snapshot.recommendedContextSize,
+        keepAlive: snapshot.recommendedKeepAlive,
+        vramFreeMiB: snapshot.gpu.vramFreeMiB,
       }
     }
 
-    this.currentlyLoadedModel = targetModel
+    const estimatedTargetMiB = Number(targetModelInfo.sizeBytes || 0) / (1024 * 1024)
+    const projectedVramUsedPercent = snapshot.gpu.vramTotalMiB > 0
+      ? ((snapshot.gpu.vramUsedMiB + estimatedTargetMiB) / snapshot.gpu.vramTotalMiB) * 100
+      : snapshot.gpu.vramUsedPercent
+    const projectedPressure = Math.max(snapshot.gpu.vramUsedPercent, projectedVramUsedPercent)
+
+    // Só descarrega um modelo que esta instância do JARVIS já gerenciava.
+    // Modelos iniciados por outros aplicativos Ollama nunca são encerrados automaticamente.
+    let managedVramFreedMiB = 0
+    if (managedPreviousModels.length > 0 && projectedPressure >= 75) {
+      for (const previousModel of managedPreviousModels) {
+        const unloaded = await this.unloadModel(previousModel.name)
+        if (!unloaded) {
+          return {
+            ready: false,
+            reason: 'managed_model_unload_failed',
+            contextSize: snapshot.recommendedContextSize,
+            keepAlive: snapshot.recommendedKeepAlive,
+            vramFreeMiB: snapshot.gpu.vramFreeMiB,
+          }
+        }
+        managedVramFreedMiB += Number(previousModel.size_vram || 0) / (1024 * 1024)
+      }
+    }
+
+    const unmanagedOtherModels = runningOtherModels.filter(
+      (model) => !managedPreviousModels.some((managed) => managed.name === model.name),
+    )
+    const estimatedVramAfterManagedUnload = Math.max(
+      0,
+      snapshot.gpu.vramUsedMiB - managedVramFreedMiB,
+    ) + estimatedTargetMiB
+    const projectedVramAfterManagedUnload = snapshot.gpu.vramTotalMiB > 0
+      ? (estimatedVramAfterManagedUnload / snapshot.gpu.vramTotalMiB) * 100
+      : snapshot.gpu.vramUsedPercent
+
+    if (projectedVramAfterManagedUnload >= 95) {
+      return {
+        ready: false,
+        reason: 'target_model_vram_pressure',
+        contextSize: snapshot.recommendedContextSize,
+        keepAlive: snapshot.recommendedKeepAlive,
+        vramFreeMiB: snapshot.gpu.vramFreeMiB,
+      }
+    }
+
+    if (unmanagedOtherModels.length > 0 && projectedVramAfterManagedUnload >= 75) {
+      return {
+        ready: false,
+        reason: 'unmanaged_model_vram_pressure',
+        contextSize: snapshot.recommendedContextSize,
+        keepAlive: snapshot.recommendedKeepAlive,
+        vramFreeMiB: snapshot.gpu.vramFreeMiB,
+      }
+    }
+
     return {
       ready: true,
+      managed: true,
       contextSize: snapshot.recommendedContextSize,
       keepAlive: snapshot.recommendedKeepAlive,
       vramFreeMiB: snapshot.gpu.vramFreeMiB,
+      projectedVramUsedPercent: Math.round(projectedVramAfterManagedUnload * 10) / 10,
     }
+  }
+
+  markModelActive(modelName) {
+    if (typeof modelName !== 'string' || !modelName.trim()) return false
+    this.currentlyLoadedModel = modelName.trim()
+    return true
   }
 
   /**
@@ -394,20 +454,34 @@ export class ResponseCache {
  * Garante que a GTX 1650 de 4GB nunca execute múltiplas inferências concorrentes.
  */
 export class TaskQueue {
-  constructor({ maxConcurrency = 1 } = {}) {
+  constructor({ maxConcurrency = 1, maxQueueLength = 16 } = {}) {
+    if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > 8) {
+      throw new RangeError('maxConcurrency deve ser um inteiro entre 1 e 8.')
+    }
+    if (!Number.isInteger(maxQueueLength) || maxQueueLength < 0 || maxQueueLength > 100) {
+      throw new RangeError('maxQueueLength deve ser um inteiro entre 0 e 100.')
+    }
     this.maxConcurrency = maxConcurrency
+    this.maxQueueLength = maxQueueLength
     this.activeWorkers = 0
     this.queue = []
     this.totalProcessed = 0
+    this.totalRejected = 0
   }
 
   /**
-   * Enfileira uma função assíncrona e retorna uma Promise com seu resultado
-   * @param {Function} taskFn - Função que retorna Promise
-   * @param {string} taskName - Identificador da tarefa
-   * @returns {Promise<any>}
+   * Enfileira uma função assíncrona e retorna uma Promise com seu resultado.
+   * A fila é limitada para impedir crescimento ilimitado de memória.
    */
   enqueue(taskFn, taskName = 'anonymous_task') {
+    if (typeof taskFn !== 'function') {
+      return Promise.reject(new TypeError('taskFn deve ser uma função.'))
+    }
+    if (this.queue.length >= this.maxQueueLength && this.activeWorkers >= this.maxConcurrency) {
+      this.totalRejected += 1
+      return Promise.reject(new Error('Fila de execução cheia; tente novamente após a conclusão de uma tarefa.'))
+    }
+
     return new Promise((resolve, reject) => {
       this.queue.push({
         taskFn,
@@ -454,7 +528,9 @@ export class TaskQueue {
       queueLength: this.queue.length,
       activeWorkers: this.activeWorkers,
       maxConcurrency: this.maxConcurrency,
+      maxQueueLength: this.maxQueueLength,
       totalProcessed: this.totalProcessed,
+      totalRejected: this.totalRejected,
     }
   }
 }

@@ -46,7 +46,7 @@
 | `calculate_date_difference` | `assistant_tools.mjs` | Diferença exata em dias e semanas entre datas ISO | R0 |
 | `calculate_date_offset` | `assistant_tools.mjs` | Adição/subtração de dias de calendário sem desvio de fuso | R0 |
 | `analyze_text` | `assistant_tools.mjs` | Contagem de palavras, frases, leitura estimada sem guardar texto | R0 |
-| `get_system_resources` | `assistant_tools.mjs` | CPU, RAM, memória do processo, espaço livre no SSD e GPU | R0 |
+| `get_system_resources` | `assistant_tools.mjs` | CPU, RAM, paginação do Windows, memória do processo, espaço livre em disco e GPU | R0 |
 | `get_local_ai_runtime` | `assistant_tools.mjs` | Modelos instalados e carregados no Ollama, uso de VRAM | R0 |
 | `display` | `displayServer` | Projeta dados e cartões visuais no holograma 3D HUD | R0 |
 | `blade` | `displayServer` | Abre lâminas laterais estruturadas de informação | R0 |

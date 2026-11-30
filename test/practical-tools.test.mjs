@@ -32,6 +32,23 @@ test('PracticalTools.searchDocument: bloqueia path traversal', async () => {
   )
 })
 
+test('PracticalTools.searchDocument: bloqueia caminhos irmãos com prefixo semelhante', async () => {
+  const siblingDir = `${testDir}-evil`
+  await fs.mkdir(siblingDir, { recursive: true })
+  await fs.writeFile(path.join(siblingDir, 'secret.txt'), 'conteúdo externo', 'utf8')
+
+  const tools = new PracticalTools({ baseDir: testDir })
+  await assert.rejects(
+    () => tools.searchDocument({
+      relativePath: `../${path.basename(siblingDir)}/secret.txt`,
+      query: 'externo'
+    }),
+    /viola os limites/
+  )
+
+  await fs.rm(siblingDir, { recursive: true, force: true })
+})
+
 test('PracticalTools.analyzeProjectCode: conta arquivos e extensoes', async () => {
   const tools = new PracticalTools({ baseDir: testDir })
   const stats = await tools.analyzeProjectCode()
@@ -83,10 +100,14 @@ test('PracticalTools.compareTexts: calcula diferencas e similaridade', () => {
 test('PracticalTools.networkDiagnostic: verifica localhost ou rejeita host fora da allowlist', async () => {
   const tools = new PracticalTools({ baseDir: testDir })
 
-  // Rejeição de host arbitrário
+  // Rejeição de host arbitrário e portas inválidas
   await assert.rejects(
     () => tools.networkDiagnostic({ host: 'malicious-domain.com' }),
     /allowlist segura/
+  )
+  await assert.rejects(
+    () => tools.networkDiagnostic({ host: '127.0.0.1', port: 70000 }),
+    /porta deve ser um inteiro/
   )
 
   // Diagnóstico seguro em 127.0.0.1

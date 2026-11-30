@@ -10,7 +10,8 @@ export const TASK_TYPES = Object.freeze({
 });
 
 // Padrões regex para classificação determinística de intenção
-const CODING_REGEX = /\b(c[oó]digo|fun[cç][aã]o|typescript|javascript|python|bug|debug|depurar|depura[cç][aã]o|refatora|refatorar|refatora[cç][aã]o|classe|interface|algoritmo|script|programa[cç][aã]o|software|compil|npm|testes?\s+unit[aá]rios?|solid|big\s*o|backend|frontend|regex|express|api\s+rest|estruturas?\s+de\s+dados|html|css|sql|banco\s+de\s+dados|git)\b/i;
+const CODING_REGEX = /\b(c[oó]digo|fun[cç][aã]o|typescript|javascript|python|bug|debug|depurar|depura[cç][aã]o|refatora|refatorar|refatora[cç][aã]o|classe|interface|algoritmo|script|programa[cç][aã]o|software|compil|npm|testes?\s+unit[aá]rios?|solid|big\s*o|backend|frontend|regex|express|api\s+rest|estruturas?\s+de\s+dados|html|css|sql|git)\b/i;
+const DATABASE_IMPLEMENTATION_REGEX = /\b(?:crie|implemente|configure|modele|migra(?:r|ção)?|conecte|otimize|escreva|execute|construa)\b.{0,50}\b(?:banco\s+de\s+dados|database|postgres(?:ql)?|mysql|sqlite|mongodb|schema|query)\b|\b(?:postgresql|mysql|sqlite|mongodb|prisma|typeorm|drizzle)\b/i;
 
 const FINANCIAL_REGEX = /(?:%|r\$|\b(juros|aporte|investimento|investir|porcentagem|percentual|margem|receita|lucro|faturamento|rendimento|financeir[oa]|proje[cç][aã]o|infla[cç][aã]o|custo|venda|c[aá]lculo|quanto\s+rende|calculadora)\b)/i;
 
@@ -32,7 +33,7 @@ export function detectTaskType(text = '', history = []) {
     return TASK_TYPES.CASUAL;
   }
 
-  if (CODING_REGEX.test(clean)) {
+  if (CODING_REGEX.test(clean) || DATABASE_IMPLEMENTATION_REGEX.test(clean)) {
     return TASK_TYPES.CODING;
   }
 

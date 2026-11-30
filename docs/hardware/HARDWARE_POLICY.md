@@ -49,3 +49,47 @@ Restam para o backend de IA local aproximadamente **1.8 GB a 2.2 GB de VRAM livr
 | Cálculos Determinísticos (Calculadoras) | **CPU (Intel i5-9300HF)** | Resposta em < 2 ms sem alocação de GPU |
 | SQLite FTS5 (Busca BM25) | **CPU + SSD** | Leituras indexadas em < 3 ms sem impacto em VRAM |
 | Holograma 3D Three.js | **GPU (WebRTC/WebGL)** | Renderização compartilhada gerenciada pelo Electron |
+
+---
+
+## 5. Telemetria observada no computador (30/11/2026)
+
+A leitura foi feita sem alterar configurações do Windows.
+
+| Métrica | Valor observado |
+|---|---:|
+| CPU | Intel Core i5-9300HF — 4 núcleos / 8 threads |
+| RAM física | 15,91 GB total; 2,76 GB livres na amostra |
+| GPU | GTX 1650 — 4096 MiB |
+| VRAM | 1348 MiB usados; 2588 MiB livres |
+| Temperatura da GPU | 66 °C |
+| Utilização da GPU | 3% |
+| Unidade D: | 476,92 GB total; 212,48 GB livres |
+| Arquivo de paginação | 43.100 MB alocados |
+| Paginação em uso | 2.460 MB na amostra; pico registrado de 25.465 MB |
+
+Processos de maior consumo na amostra: vmmemWSL (~1,63 GB), llama-server (~678 MB), instâncias do Chrome, Memory Compression, MsMpEng, Node e Antigravity.
+
+A API local do Ollama respondeu e listou qwen3:1.7b (Q4_K_M, ~1,36 GB em disco) e qwen2.5-coder:3b (Q4_K_M, ~1,93 GB em disco). O executável ollama não estava no PATH da sessão PowerShell, mas o processo e a API local estavam disponíveis.
+
+**Interpretação:** a amostra tinha pouca RAM física livre, apesar de a VRAM estar relativamente folgada. O maior ganho imediato é investigar o limite de memória do WSL e o processo llama-server antes de aumentar contexto ou executar inferências concorrentes. Os valores são instantâneos, não uma média de uso.
+
+**Segurança operacional:** nenhuma alteração automática foi feita em D:/pagefile.sys, WSL, serviços, drivers ou configurações globais do Windows.
+
+### 5.1. Controle de inferência e troca de modelos
+
+- Uma fila global permite uma inferência ativa por vez e até oito solicitações aguardando.
+- O contexto é reduzido por requisição quando a pressão de RAM ou VRAM é alta (2.048 tokens nesta condição).
+- O keep_alive acompanha a pressão: 2 minutos sob pressão alta, 1 minuto em condição crítica.
+- A projeção de VRAM considera o uso atual mais o tamanho instalado do modelo-alvo, como estimativa conservadora.
+- O JARVIS só descarrega um modelo anterior que ele próprio marcou como gerenciado; não descarrega modelos desconhecidos iniciados por outras aplicações.
+- Os limites são enviados à API do Ollama por inferência; não alteram variáveis globais nem configurações permanentes.
+
+- Se a troca de modelo não puder liberar VRAM com segurança, ou a projeção indicar uso igual/superior a 95%, o AgentRunner exclui Ollama daquela inferência e tenta OpenRouter Free/Gemini conforme disponibilidade. Nenhum modelo de outro aplicativo é encerrado para liberar espaço.
+- O modelo só passa a ser considerado gerenciado pelo JARVIS depois que a primeira resposta real chega do Ollama; uma simples tentativa de preparação não registra posse do modelo.
+
+**Limite de isolamento:** o serviço Ollama é compartilhado no computador. O JARVIS evita descarregar modelos que nunca gerenciou, mas não consegue provar se outro cliente está usando simultaneamente o mesmo modelo que ele carregou. Em ambientes com vários clientes Ollama concorrentes, a opção mais isolada é executar uma instância dedicada do Ollama para o JARVIS em uma porta própria.
+
+### 5.2. Teste real de fallback sob pressão de VRAM
+
+Em uma segunda amostra, a API /api/ps reportou qwen2.5-coder:3b com 2.163.568.803 bytes residentes em VRAM e apenas 448 MiB livres na GTX 1650. Ao preparar qwen3:1.7b, o ModelLifecycleManager recusou uma nova carga local por pressão projetada de VRAM. O AgentRunner selecionou openrouter/free e excluiu Ollama daquele turno. A validação usou um roteador simulado, portanto confirmou a decisão e o encaminhamento sem fazer uma chamada externa nem descarregar o modelo em uso.

@@ -82,3 +82,30 @@ test('HardwareResourceManager: suporta probe de pagefile/memoria virtual', async
   assert.equal(snapshot.virtualMemory.allocatedBaseSizeMB, 43000)
   assert.equal(snapshot.virtualMemory.currentUsageMB, 2300)
 })
+
+test('TaskQueue: rejeita tarefas excedentes sem crescimento ilimitado da fila', async () => {
+  const queue = new TaskQueue({ maxConcurrency: 1, maxQueueLength: 1 })
+  let releaseActive
+  const activeGate = new Promise((resolve) => { releaseActive = resolve })
+
+  const active = queue.enqueue(() => activeGate, 'active')
+  const waiting = queue.enqueue(async () => 'waiting', 'waiting')
+
+  await assert.rejects(
+    queue.enqueue(async () => 'overflow', 'overflow'),
+    /Fila de execução cheia/,
+  )
+
+  releaseActive('active')
+  const results = await Promise.all([active, waiting])
+  assert.deepEqual(results, ['active', 'waiting'])
+  assert.equal(queue.getStats().totalRejected, 1)
+  assert.equal(queue.getStats().queueLength, 0)
+})
+
+test('TaskQueue: valida limites de concorrência e tipo de tarefa', async () => {
+  assert.throws(() => new TaskQueue({ maxConcurrency: 0 }), /maxConcurrency/)
+  assert.throws(() => new TaskQueue({ maxQueueLength: 101 }), /maxQueueLength/)
+  const queue = new TaskQueue()
+  await assert.rejects(queue.enqueue('not-a-function'), /taskFn/)
+})

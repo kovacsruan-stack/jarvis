@@ -453,7 +453,71 @@ export async function getNvidiaGpuResources() {
   }
 }
 
-export async function getSystemResources({ cwd = process.cwd(), gpuProbe = getNvidiaGpuResources, cpuProbe = getCpuUsagePercent } = {}) {
+export function parseWindowsPagefileUsage(output) {
+  if (typeof output !== 'string' || output.length > 32_768) {
+    throw new TypeError('Saída de paginação do Windows inválida ou excessiva.')
+  }
+
+  const parsed = JSON.parse(output)
+  const rows = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : [])
+  const files = rows.map((row) => {
+    const allocatedMB = Number(row.AllocatedBaseSize)
+    const currentUsageMB = Number(row.CurrentUsage)
+    const peakUsageMB = Number(row.PeakUsage)
+    if (!row.Name || ![allocatedMB, currentUsageMB, peakUsageMB].every(Number.isFinite) ||
+        allocatedMB < 0 || currentUsageMB < 0 || peakUsageMB < 0 ||
+        currentUsageMB > allocatedMB || peakUsageMB > allocatedMB) {
+      throw new TypeError('Métricas de paginação do Windows inconsistentes.')
+    }
+    return {
+      name: String(row.Name),
+      allocatedMB,
+      currentUsageMB,
+      peakUsageMB,
+    }
+  })
+
+  return {
+    available: files.length > 0,
+    files,
+    allocatedMB: files.reduce((sum, file) => sum + file.allocatedMB, 0),
+    currentUsageMB: files.reduce((sum, file) => sum + file.currentUsageMB, 0),
+    peakUsageMB: files.reduce((sum, file) => sum + file.peakUsageMB, 0),
+  }
+}
+
+export async function getWindowsPagefileUsage({
+  platform = process.platform,
+  execFileImpl = execFileAsync,
+} = {}) {
+  if (platform !== 'win32') {
+    return { available: false, reason: 'unsupported_platform', files: [] }
+  }
+
+  try {
+    const { stdout } = await execFileImpl(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Get-CimInstance Win32_PageFileUsage | Select-Object Name,AllocatedBaseSize,CurrentUsage,PeakUsage | ConvertTo-Json -Compress',
+      ],
+      { timeout: 3_000, maxBuffer: 32_768, windowsHide: true, encoding: 'utf8' },
+    )
+    if (!stdout?.trim()) return { available: false, reason: 'no_pagefile', files: [] }
+    return parseWindowsPagefileUsage(stdout)
+  } catch {
+    return { available: false, reason: 'query_failed', files: [] }
+  }
+}
+
+export async function getSystemResources({
+  cwd = process.cwd(),
+  gpuProbe = getNvidiaGpuResources,
+  cpuProbe = getCpuUsagePercent,
+  pagefileProbe = getWindowsPagefileUsage,
+} = {}) {
   const cpuList = os.cpus()
   const totalMemory = os.totalmem()
   const freeMemory = os.freemem()
@@ -462,7 +526,11 @@ export async function getSystemResources({ cwd = process.cwd(), gpuProbe = getNv
   const totalDisk = Number(disk.blocks) * Number(disk.bsize)
   const freeDisk = Number(disk.bavail) * Number(disk.bsize)
   const processMemory = process.memoryUsage()
-  const [gpu, cpuUsagePercent] = await Promise.all([gpuProbe(), cpuProbe()])
+  const [gpu, cpuUsagePercent, virtualMemory] = await Promise.all([
+    Promise.resolve().then(gpuProbe).catch(() => ({ available: false, devices: [] })),
+    Promise.resolve().then(cpuProbe).catch(() => null),
+    Promise.resolve().then(pagefileProbe).catch(() => ({ available: false, reason: 'query_failed', files: [] })),
+  ])
 
   return {
     hostname: os.hostname(),
@@ -482,6 +550,7 @@ export async function getSystemResources({ cwd = process.cwd(), gpuProbe = getNv
       processHeapUsedBytes: processMemory.heapUsed,
     },
     gpu,
+    virtualMemory,
     disk: {
       path: cwd,
       totalBytes: totalDisk,
@@ -545,7 +614,7 @@ export function createAssistantTools(options = {}) {
     },
     {
       name: 'get_system_resources',
-      description: 'Consulta CPU, memória RAM, memória do processo e espaço livre no disco do JARVIS.',
+      description: 'Consulta CPU, RAM, paginação do Windows, GPU, memória do processo e espaço livre em disco do JARVIS.',
       inputSchema: z.object({}),
       handler: async () => getSystemResources({ cwd }),
     },

@@ -51,6 +51,13 @@ test('HardwareResourceManager constrói snapshot completo com probes mockados', 
       runningModels: [{ name: 'qwen3:1.7b', size_vram: 1359293444 }],
       installedModels: [{ name: 'qwen3:1.7b' }, { name: 'qwen2.5-coder:3b' }],
     }),
+    pagefileProbe: async () => ({
+      available: true,
+      allocatedMB: 43100,
+      currentUsageMB: 2460,
+      peakUsageMB: 25465,
+      files: [{ name: 'D:\\\\pagefile.sys', allocatedMB: 43100, currentUsageMB: 2460, peakUsageMB: 25465 }],
+    }),
   })
 
   const snapshot = await manager.getSnapshot()
@@ -62,6 +69,7 @@ test('HardwareResourceManager constrói snapshot completo com probes mockados', 
   assert.equal(snapshot.recommendedContextSize, 4096)
   assert.equal(snapshot.ollama.status, 'online')
   assert.equal(snapshot.ollama.runningModels.length, 1)
+  assert.equal(snapshot.virtualMemory.currentUsageMB, 2460)
 })
 
 test('ModelLifecycleManager registra benchmarks e calcula métricas médias', () => {
@@ -122,6 +130,7 @@ test('ModelLifecycleManager descarrega modelo ocioso quando VRAM está sob alta 
     ollamaProbe: async () => ({
       status: 'online',
       runningModels: [{ name: 'qwen3:1.7b', size_vram: 1359293444 }],
+      installedModels: [{ name: 'qwen2.5-coder:3b', sizeBytes: 1_900_000_000 }],
     }),
   })
 
@@ -129,10 +138,78 @@ test('ModelLifecycleManager descarrega modelo ocioso quando VRAM está sob alta 
     fetchImpl: mockFetch,
     resourceManager,
   })
+  lifecycle.currentlyLoadedModel = 'qwen3:1.7b'
 
   // Solicitando carregar qwen2.5-coder:3b quando qwen3:1.7b está rodando e VRAM > 75%
   const prep = await lifecycle.prepareForModel('qwen2.5-coder:3b')
-  assert.equal(prep.ready, true)
+  assert.equal(prep.ready, false)
+  assert.equal(prep.reason, 'target_model_vram_pressure')
   assert.equal(unloadedModel, 'qwen3:1.7b')
   assert.equal(prep.contextSize, 2048) // sob pressão alta
+})
+
+test('ModelLifecycleManager não descarrega modelos iniciados por outros aplicativos', async () => {
+  let unloadedModel = null
+  const resourceManager = new HardwareResourceManager({
+    gpuProbe: async () => ({
+      available: true,
+      devices: [{
+        name: 'NVIDIA GeForce GTX 1650',
+        memoryTotalMiB: 4096,
+        memoryUsedMiB: 1800,
+        memoryFreeMiB: 2296,
+        utilizationPercent: 40,
+      }],
+    }),
+    cpuProbe: async () => 30,
+    ollamaProbe: async () => ({
+      status: 'online',
+      runningModels: [{ name: 'qwen3:1.7b' }],
+      installedModels: [{ name: 'qwen2.5-coder:3b', sizeBytes: 1_900_000_000 }],
+    }),
+  })
+  const lifecycle = new ModelLifecycleManager({
+    fetchImpl: async (_url, options) => {
+      const body = JSON.parse(options.body)
+      if (body.keep_alive === 0) unloadedModel = body.model
+      return { ok: true }
+    },
+    resourceManager,
+  })
+
+  const preparation = await lifecycle.prepareForModel('qwen2.5-coder:3b')
+  assert.equal(preparation.ready, false)
+  assert.equal(preparation.reason, 'unmanaged_model_vram_pressure')
+  assert.equal(unloadedModel, null)
+})
+
+test('ModelLifecycleManager bloqueia troca local quando não consegue liberar VRAM com segurança', async () => {
+  const resourceManager = new HardwareResourceManager({
+    gpuProbe: async () => ({
+      available: true,
+      devices: [{
+        name: 'NVIDIA GeForce GTX 1650',
+        memoryTotalMiB: 4096,
+        memoryUsedMiB: 3900,
+        memoryFreeMiB: 196,
+        utilizationPercent: 95,
+      }],
+    }),
+    cpuProbe: async () => 30,
+    ollamaProbe: async () => ({
+      status: 'online',
+      runningModels: [{ name: 'qwen3:1.7b' }],
+      installedModels: [{ name: 'qwen2.5-coder:3b', sizeBytes: 1_900_000_000 }],
+    }),
+  })
+  const lifecycle = new ModelLifecycleManager({
+    fetchImpl: async () => ({ ok: false }),
+    resourceManager,
+  })
+  lifecycle.currentlyLoadedModel = 'qwen3:1.7b'
+
+  const preparation = await lifecycle.prepareForModel('qwen2.5-coder:3b')
+  assert.equal(preparation.ready, false)
+  assert.equal(preparation.reason, 'managed_model_unload_failed')
+  assert.equal(lifecycle.currentlyLoadedModel, 'qwen3:1.7b')
 })

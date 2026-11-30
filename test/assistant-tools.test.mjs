@@ -10,6 +10,8 @@ import {
   getCurrentDateTime,
   getLocalAiRuntime,
   getNvidiaGpuResources,
+  getWindowsPagefileUsage,
+  parseWindowsPagefileUsage,
   parseNvidiaSmiOutput,
   getSystemResources,
 } from '../bridge/agent/assistant_tools.mjs'
@@ -250,6 +252,64 @@ test('parseNvidiaSmiOutput extrai VRAM, utilização e temperatura com validaç�
 
   assert.deepEqual(parseNvidiaSmiOutput('0, GPU, 4096, 5000, 4, 60'), [])
   assert.deepEqual(parseNvidiaSmiOutput('0, GPU, 4096, 1024, 120, 60'), [])
+})
+
+test('parseWindowsPagefileUsage agrega métricas do arquivo de paginação com validação', () => {
+  const result = parseWindowsPagefileUsage(JSON.stringify([
+    { Name: 'D:\\\\pagefile.sys', AllocatedBaseSize: 43100, CurrentUsage: 2460, PeakUsage: 25465 },
+    { Name: 'C:\\\\pagefile.sys', AllocatedBaseSize: 1024, CurrentUsage: 128, PeakUsage: 512 },
+  ]))
+
+  assert.equal(result.available, true)
+  assert.equal(result.allocatedMB, 44124)
+  assert.equal(result.currentUsageMB, 2588)
+  assert.equal(result.peakUsageMB, 25977)
+  assert.throws(
+    () => parseWindowsPagefileUsage(JSON.stringify({
+      Name: 'D:\\\\pagefile.sys',
+      AllocatedBaseSize: 100,
+      CurrentUsage: 120,
+      PeakUsage: 90,
+    })),
+    /inconsistentes/,
+  )
+})
+
+test('getWindowsPagefileUsage consulta PowerShell sem depender de shell interpolado', async () => {
+  let invoked = false
+  const result = await getWindowsPagefileUsage({
+    platform: 'win32',
+    execFileImpl: async (executable, args, options) => {
+      invoked = true
+      assert.equal(executable, 'powershell.exe')
+      assert.ok(args.includes('-NonInteractive'))
+      assert.equal(options.timeout, 3000)
+      return {
+        stdout: JSON.stringify({
+          Name: 'D:\\\\pagefile.sys',
+          AllocatedBaseSize: 43100,
+          CurrentUsage: 2460,
+          PeakUsage: 25465,
+        }),
+      }
+    },
+  })
+
+  assert.equal(invoked, true)
+  assert.equal(result.available, true)
+  assert.equal(result.currentUsageMB, 2460)
+})
+
+test('getWindowsPagefileUsage informa plataforma não suportada sem executar comando', async () => {
+  let invoked = false
+  const result = await getWindowsPagefileUsage({
+    platform: 'linux',
+    execFileImpl: async () => { invoked = true; throw new Error('unexpected') },
+  })
+
+  assert.equal(result.available, false)
+  assert.equal(result.reason, 'unsupported_platform')
+  assert.equal(invoked, false)
 })
 
 test('getNvidiaGpuResources não lança erro quando driver ou nvidia-smi não estão disponíveis', async () => {

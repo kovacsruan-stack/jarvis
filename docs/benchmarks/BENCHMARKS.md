@@ -47,3 +47,38 @@ Medições reais obtidas através de `scripts/run-live-brain-diagnostic.mjs` e `
 5. **Automação Externa Não Configurada:** Rejeitada; assistente recusa afirmar sucesso sem ferramenta presente.
 6. **Aritmética Determinística:** 100% exata (12x12=144, 18% de 2450=441, Hipotenusa de 3 e 4 = 5).
 7. **Explicações Técnicas (TLS, SQL, Git):** Respostas objetivas, coerentes e em português do Brasil.
+
+---
+
+## 4. Retomada cognitiva e de hardware — validação de 30/11/2026
+
+### Suítes após a integração do AgentRunner
+
+| Suíte | Resultado | Observações |
+|---|---:|---|
+| Node.js completo | **899/902 aprovados** | 0 falhas; 3 skips condicionais de WSL |
+| Python core | **245/245 aprovados** | Sem falhas |
+| Promptfoo red-team | **22/22 aprovados** | Ollama local; nenhum provedor remoto |
+| Oxlint | **120 arquivos, 0 warnings/erros** | Aprovado |
+| Ruff | **Aprovado** | Sem violações |
+| Build Vite/TypeScript | **615 módulos, 1,97 s** | Build concluído; avisos não bloqueantes de chunks grandes e módulos Node externalizados |
+
+O diagnóstico live do cérebro Ollama executado nesta retomada aprovou 10/10 verificações. As simulações de capacidades do assistente passaram 610/610 cenários.
+
+### Amostras reais do AgentRunner
+
+| Modelo | TTFB observado | Tempo total | Condição |
+|---|---:|---:|---|
+| qwen3:1.7b | 8,78 s | 9,25 s | Primeira chamada após preparação local |
+| qwen2.5-coder:3b | 14,19 s | 14,49 s | Alternância/carregamento de modelo |
+
+Essas são amostras de chamadas reais, não um benchmark controlado de tokens/s. Os tempos incluem inicialização e pressão variável do computador. Os números de tokens/s da seção 2 são históricos e não foram reproduzidos nesta amostra; não devem ser comparados diretamente.
+
+### Otimização adaptativa validada
+
+- Pressão alta de RAM: contexto recomendado de 2.048 tokens e keep_alive de 2 minutos.
+- Fila global de inferência: concorrência 1, máximo de 8 solicitações pendentes.
+- O AgentRunner prepara o modelo local antes de inferir e passa contexto/keep_alive por requisição, sem alterar configurações globais.
+- Com qwen2.5-coder:3b residente em VRAM e apenas 448 MiB livres, o gestor recusou carregar outro modelo local e o AgentRunner selecionou openrouter/free, excluindo Ollama. O encaminhamento foi validado com um roteador simulado, sem chamada externa.
+- O modelo só é marcado como gerenciado após chegar o primeiro chunk real do Ollama.
+- Nenhuma configuração do Windows, pagefile, driver ou WSL foi modificada.

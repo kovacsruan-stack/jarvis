@@ -101,3 +101,39 @@ test('OllamaProvider accepts IPv4, localhost and IPv6 loopback only', () => {
     assert.equal(provider.baseUrl.endsWith('/'), false)
   }
 })
+
+test('OllamaProvider aceita limites dinâmicos por inferência sem alterar defaults globais', async () => {
+  let captured
+  const provider = new OllamaProvider({
+    contextSize: 4096,
+    keepAlive: '5m',
+    fetchImpl: async (_url, options) => {
+      captured = JSON.parse(options.body)
+      return new Response(
+        JSON.stringify({ message: { content: 'Resposta com contexto reduzido.' }, done: true }) + '\\n',
+        { status: 200 },
+      )
+    },
+  })
+
+  for await (const _chunk of provider.chatStream({
+    messages: [{ role: 'user', content: 'Teste de pressão de memória.' }],
+    model: 'qwen3:1.7b',
+    contextSize: 2048,
+    keepAlive: '2m',
+  })) {}
+
+  assert.equal(captured.options.num_ctx, 2048)
+  assert.equal(captured.keep_alive, '2m')
+  assert.equal(provider.contextSize, 4096)
+  assert.equal(provider.keepAlive, '5m')
+  await assert.rejects(
+    async () => {
+      for await (const _chunk of provider.chatStream({
+        messages: [{ role: 'user', content: 'Contexto inválido.' }],
+        contextSize: 1024,
+      })) {}
+    },
+    /JARVIS_OLLAMA_NUM_CTX/,
+  )
+})

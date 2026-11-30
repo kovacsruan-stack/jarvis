@@ -84,3 +84,24 @@ As 7 novas ferramentas práticas adicionadas ao ToolRegistry:
 5. `network_diagnostic`: diagnóstico de conectividade, portas e loopback seguro sem shell arbitrário.
 6. `get_activity_report`: relatório consolidado de uptime, consumo de memória, turnos processados e cache hits.
 7. `export_report`: geração e gravação segura de relatórios Markdown auditados.
+
+---
+
+## 6. Integração operacional e hardening (retomada de 30/11/2026)
+
+- CognitiveLayer agora é instanciada pelo AgentRunner, executa pré-análise de intenção/complexidade e pós-análise de reflexão, confiança, contradições e sugestões. Os resultados cognitivos são anexados ao evento final do turno para telemetria.
+- O AgentRunner passa ao modelo somente as ferramentas filtradas pelo especialista e valida novamente o nome da ferramenta antes da execução. Chamadas fora do conjunto exposto são rejeitadas.
+- O agente General preserva ferramentas de integrações externas; especialistas recebem apenas ferramentas explicitamente associadas ao seu domínio.
+- PracticalTools valida caminhos com path.relative e realpath, bloqueia caminhos irmãos com prefixo semelhante e impede gravação sobre destino simbólico. Leituras de documentos têm limite de 5 MB.
+- get_system_resources e HardwareResourceManager consultam as métricas do arquivo de paginação do Windows via PowerShell/WMI com argumentos fixos e timeout; a consulta é somente leitura.
+- O monitoramento do arquivo de paginação não altera tamanho, localização nem política do Windows.
+
+- O AgentRunner compartilha uma fila global com concorrência 1 e limite de 8 solicitações pendentes, evitando inferências simultâneas na GTX 1650.
+- Antes de cada inferência local, o ModelLifecycleManager consulta RAM, VRAM, CPU, disco, pagefile e API local do Ollama; o contexto e keep_alive são enviados por requisição, sem alterar variáveis globais.
+- A troca de modelo estima a pressão de VRAM usando o modelo-alvo instalado. O JARVIS só tenta descarregar o modelo anterior que ele próprio gerenciava; não encerra automaticamente modelos iniciados por outros aplicativos.
+- A classificação de banco de dados diferencia perguntas conceituais de solicitações de implementação, evitando encaminhar definições simples ao modelo coder.
+
+- Quando o histórico excede a janela de mensagens verbatim, o AgentRunner injeta um resumo histórico informativo e preserva as seis mensagens mais recentes; a compressão é reportada no evento cognitivo.
+- A classificação do roteador separa consultas conceituais sobre bancos de dados de operações de implementação, e o perfil Developer declara explicitamente a ferramenta code_review.
+- Se a projeção de VRAM ou uma troca segura de modelo falhar, o AgentRunner tenta um provedor gratuito alternativo e exclui Ollama daquele turno, em vez de insistir em uma inferência local que pode causar OOM.
+- A reflexão cognitiva atual é uma avaliação heurística de telemetria; não é uma probabilidade calibrada nem executa uma segunda inferência corretiva automaticamente.

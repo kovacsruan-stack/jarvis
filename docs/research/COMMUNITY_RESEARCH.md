@@ -156,3 +156,26 @@ Cada melhoria foi avaliada sob a ótica da viabilidade computacional, custo de m
 | **Ollama qwen2.5-coder:3b (Código)** | ~2.010 MiB | ~180 MiB | **~280 ms (TTFB)** | Muito baixa em sintaxe | **Ativo (Padrão Coder)** |
 | **Busca SQLite FTS5 (BM25)** | 0 MiB | ~8 MiB | **< 3 ms** | Zero (determinística) | **Ativo (Padrão Memória)** |
 | **RAG Vetorial Tradicional (Chroma/LanceDB)** | ~500 MiB | ~800 MiB | ~80–150 ms | Média (depende do chunking) | **Desativado (Desnecessário)** |
+
+---
+
+## 15. Fontes verificáveis consultadas na retomada (30/11/2026)
+
+As discussões abaixo são evidência comunitária e relatos de usuários, não garantias de desempenho. Os resultados dependem de modelo, quantização, driver, memória disponível, sistema operacional e tamanho de contexto.
+
+| Fonte | Evidência relevante | Como aplicar no JARVIS |
+|---|---|---|
+| [Ollama — FAQ oficial](https://github.com/ollama/ollama/blob/main/docs/faq.mdx) | keep_alive controla por quanto tempo o modelo permanece carregado; valor 0 descarrega após a inferência. | Manter o descarregamento adaptativo condicionado à pressão real de VRAM/RAM. |
+| [Ollama — KV cache quantization](https://github.com/ollama/ollama/blob/main/docs/faq.mdx) | OLLAMA_KV_CACHE_TYPE=q8_0 reduz aproximadamente pela metade o cache KV em relação a f16, com possível impacto pequeno e dependente do modelo. | Avaliar em teste A/B; não alterar a variável global automaticamente. |
+| [Reddit r/LocalLLM — GTX 1650 4 GB](https://www.reddit.com/r/LocalLLM/comments/1t34qnb/title_anyone_getting_20_tokenssec_on_rtx_1650_4gb/) | Relatos destacam quantização, tamanho do contexto e offload CPU/GPU como fatores de velocidade; vLLM não é a primeira escolha para GPU de 4 GB. | Priorizar Ollama/llama.cpp e medir tokens/s com os modelos realmente instalados. |
+| [Reddit r/ollama — modelos acima da VRAM](https://www.reddit.com/r/ollama/comments/1dkxrfo) | Usuários relatam divisão de camadas entre VRAM e RAM quando o modelo não cabe integralmente na GPU; a velocidade pode cair bastante. | Monitorar size_vram pela API /api/ps, sem inferir que o modelo está 100% na GPU apenas porque iniciou. |
+| [GitHub — coding LLM em hardware modesto](https://github.com/Yasvanth-S/local-coding-llm-low-spec-setup) | Um setup comunitário usa GTX 1650 de 4 GB e recomenda não perseguir janelas de contexto enormes em máquinas limitadas. | Manter contexto dinâmico e sumarização antes de aumentar num_ctx. |
+| [Medição independente de GTX 1650 SUPER](https://jeremiahfisher.net/blog/gtx-1650-first-measurements/) | Benchmark de Qwen2.5-Coder 3B e Llama 3.2 3B com Q4 e contexto 4096 em uma GTX 1650 SUPER. | Usar apenas como referência; a placa SUPER não é idêntica à GTX 1650 deste computador. |
+
+### Decisões técnicas desta retomada
+
+1. Não aumentar automaticamente o arquivo de paginação: paginação não substitui RAM/VRAM e pode elevar latência.
+2. Monitorar uso atual e pico do pagefile.sys via WMI, sem modificar sua configuração.
+3. Não manter vários modelos carregados simultaneamente sob pressão.
+4. Medir o offload pela API local do Ollama e pelo nvidia-smi, não por estimativas de tamanho do arquivo GGUF.
+5. Tratar resultados de fóruns como hipóteses a validar com benchmarks locais.

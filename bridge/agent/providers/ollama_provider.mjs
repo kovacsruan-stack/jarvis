@@ -28,6 +28,22 @@ function normalizeLocalBaseUrl(value) {
   return url.toString().replace(/\/+$/, '');
 }
 
+function validateContextSize(value) {
+  if (!Number.isInteger(value) || value < 2048 || value > 8192) {
+    throw new RangeError('JARVIS_OLLAMA_NUM_CTX deve ser um inteiro entre 2048 e 8192.')
+  }
+  return value
+}
+
+function validateKeepAlive(value) {
+  const match = typeof value === 'string' ? value.match(/^([1-9]\d*)([smh])$/) : null
+  const seconds = match ? Number(match[1]) * ({ s: 1, m: 60, h: 3600 }[match[2]]) : 0
+  if (value !== '0' && (!match || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > 3600)) {
+    throw new RangeError('JARVIS_OLLAMA_KEEP_ALIVE deve ser 0 ou duração entre 1s e 1h.')
+  }
+  return value
+}
+
 export class OllamaProvider extends LLMProvider {
   /**
    * @param {Object} [options]
@@ -167,8 +183,10 @@ export class OllamaProvider extends LLMProvider {
   /**
    * Executa streaming de chat via Ollama /api/chat
    */
-  async *chatStream({ messages, tools = [], systemPrompt = '', model = null, signal = null }) {
+  async *chatStream({ messages, tools = [], systemPrompt = '', model = null, signal = null, contextSize = this.contextSize, keepAlive = this.keepAlive }) {
     const selectedModel = model || this.defaultModel;
+    const requestContextSize = validateContextSize(contextSize)
+    const requestKeepAlive = validateKeepAlive(keepAlive)
 
     // Proteção obrigatória Free-Only
     assertFreeOnly('ollama', selectedModel);
@@ -178,10 +196,10 @@ export class OllamaProvider extends LLMProvider {
       messages: this._formatMessages(messages, systemPrompt),
       stream: true,
       ...(selectedModel.startsWith('qwen3:') ? { think: false } : {}),
-      keep_alive: this.keepAlive,
+      keep_alive: requestKeepAlive,
       options: {
         temperature: 0.3,
-        num_ctx: this.contextSize,
+        num_ctx: requestContextSize,
       }
     };
 

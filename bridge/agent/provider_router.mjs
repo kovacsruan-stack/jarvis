@@ -126,9 +126,14 @@ export class ProviderRouter {
 
   async *chatStream(params = {}) {
     const { preferredProvider, model, signal } = params;
-    let candidateOrder = [...this.fallbackOrder];
+    const excludedProviders = new Set(
+      Array.isArray(params.excludeProviders)
+        ? params.excludeProviders.filter((name) => typeof name === 'string')
+        : [],
+    );
+    let candidateOrder = this.fallbackOrder.filter((name) => !excludedProviders.has(name));
 
-    if (preferredProvider && candidateOrder.includes(preferredProvider)) {
+    if (preferredProvider && !excludedProviders.has(preferredProvider) && candidateOrder.includes(preferredProvider)) {
       candidateOrder = [
         preferredProvider,
         ...candidateOrder.filter((providerName) => providerName !== preferredProvider),
@@ -136,6 +141,10 @@ export class ProviderRouter {
     }
 
     let lastError = null;
+
+    if (candidateOrder.length === 0) {
+      throw new Error('[ProviderRouter] Nenhum provedor permitido após aplicar as exclusões de segurança.');
+    }
 
     for (const providerName of candidateOrder) {
       if (signal?.aborted) {
@@ -206,6 +215,8 @@ export class ProviderRouter {
           systemPrompt: params.systemPrompt,
           model: targetModel,
           signal: providerAbort.signal,
+          contextSize: params.contextSize,
+          keepAlive: params.keepAlive,
         });
 
         for await (const chunk of stream) {

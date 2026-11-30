@@ -23,6 +23,12 @@ import { CognitiveLayer } from './cognitive/index.mjs';
 
 let sharedRouter = null;
 
+const sharedHardwareResourceManager = new HardwareResourceManager();
+const sharedModelLifecycleManager = new ModelLifecycleManager({
+  resourceManager: sharedHardwareResourceManager,
+});
+const sharedInferenceQueue = new TaskQueue({ maxConcurrency: 1, maxQueueLength: 8 });
+
 /**
  * Inicializa ou obtém o roteador compartilhado com as credenciais do Windows Credential Manager
  */
@@ -70,7 +76,9 @@ export function createAgentRunner({ mcpServers = {}, allowWrites = false } = {})
 
   return new AgentRunner({
     router,
-    toolRegistry
+    toolRegistry,
+    modelLifecycleManager: sharedModelLifecycleManager,
+    taskQueue: sharedInferenceQueue,
   });
 }
 

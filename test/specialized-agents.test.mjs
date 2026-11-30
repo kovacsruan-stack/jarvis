@@ -37,6 +37,21 @@ test('routeToSpecializedAgent classifica corretamente os 7 perfis especialistas'
   )
 })
 
+test('routeToSpecializedAgent diferencia conceitos de banco de dados de implementação', () => {
+  assert.equal(
+    routeToSpecializedAgent('Defina banco de dados em uma frase.'),
+    SPECIALIZED_AGENT_TYPES.GENERAL,
+  )
+  assert.equal(
+    routeToSpecializedAgent('Explique como funciona um banco de dados relacional.'),
+    SPECIALIZED_AGENT_TYPES.GENERAL,
+  )
+  assert.equal(
+    routeToSpecializedAgent('Implemente uma migração do banco de dados PostgreSQL.'),
+    SPECIALIZED_AGENT_TYPES.DEVELOPER,
+  )
+})
+
 test('routeToSpecializedAgent mantém continuidade técnica de desenvolvedor', () => {
   const history = [
     { role: 'user', content: 'Escreva um algoritmo de busca binária em Python' },
@@ -46,6 +61,29 @@ test('routeToSpecializedAgent mantém continuidade técnica de desenvolvedor', (
     routeToSpecializedAgent('Adicione validação para lista vazia neste código', history),
     SPECIALIZED_AGENT_TYPES.DEVELOPER,
   )
+})
+
+test('JarvisAgentCoordinator mantém integrações gerais disponíveis e restringe especialistas', () => {
+  const coordinator = new JarvisAgentCoordinator()
+  const tools = [
+    { name: 'display' },
+    { name: 'mcp__mail__send_email' },
+    { name: 'basic_calculator' },
+  ]
+
+  const general = coordinator.coordinateTurn({
+    userMessage: 'Envie um e-mail para confirmar o compromisso.',
+    availableTools: tools,
+  })
+  assert.equal(general.agentType, SPECIALIZED_AGENT_TYPES.GENERAL)
+  assert.deepEqual(general.filteredTools, tools)
+
+  const analyst = coordinator.coordinateTurn({
+    userMessage: 'Calcule 10% de 500.',
+    availableTools: tools,
+  })
+  assert.equal(analyst.agentType, SPECIALIZED_AGENT_TYPES.ANALYST)
+  assert.deepEqual(analyst.filteredTools, [{ name: 'display' }, { name: 'basic_calculator' }])
 })
 
 test('JarvisAgentCoordinator filtra ferramentas adequadas para cada especialista', () => {

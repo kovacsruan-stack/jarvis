@@ -26,6 +26,12 @@ test('1. TaskRouter — Roteamento Inteligente por Intenção', async (t) => {
     assert.equal(detectTaskType('Refatore este código seguindo SOLID'), TASK_TYPES.CODING);
   });
 
+  await t.test('Distingue explicação conceitual de implementação de banco de dados', () => {
+    assert.equal(detectTaskType('Defina banco de dados em uma frase.'), TASK_TYPES.GENERAL);
+    assert.equal(detectTaskType('Explique como funciona um banco de dados relacional.'), TASK_TYPES.REASONING);
+    assert.equal(detectTaskType('Implemente uma migração do banco de dados PostgreSQL.'), TASK_TYPES.CODING);
+  });
+
   await t.test('Preserva contexto de programação em perguntas de acompanhamento', () => {
     const history = [
       { role: 'user', content: 'Crie uma função TypeScript' },

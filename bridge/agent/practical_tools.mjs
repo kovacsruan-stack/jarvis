@@ -24,15 +24,57 @@ export class PracticalTools {
     this.baseDir = path.resolve(baseDir)
   }
 
+  _isWithinBase(targetPath, basePath = this.baseDir) {
+    const relative = path.relative(basePath, targetPath)
+    return relative === '' || (
+      relative !== '..' &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative)
+    )
+  }
+
   _resolveSafePath(targetPath) {
     const resolved = path.resolve(this.baseDir, targetPath || '')
-    // Previne path traversal fora do baseDir
-    const normalizedBase = path.normalize(this.baseDir).toLowerCase()
-    const normalizedTarget = path.normalize(resolved).toLowerCase()
-    if (!normalizedTarget.startsWith(normalizedBase)) {
+    if (!this._isWithinBase(resolved)) {
       throw new Error(`Acesso negado: o caminho '${targetPath}' viola os limites do diretório base.`)
     }
     return resolved
+  }
+
+  async _resolveExistingSafePath(targetPath) {
+    const root = await fs.realpath(this.baseDir)
+    const candidate = this._resolveSafePath(targetPath)
+    const actual = await fs.realpath(candidate)
+    if (!this._isWithinBase(actual, root)) {
+      throw new Error(`Acesso negado: o caminho '${targetPath}' resolve para fora do workspace autorizado.`)
+    }
+    return actual
+  }
+
+  async _resolveSafeOutputPath(targetPath) {
+    const candidate = this._resolveSafePath(targetPath)
+    const root = await fs.realpath(this.baseDir)
+    await fs.mkdir(path.dirname(candidate), { recursive: true })
+
+    const realParent = await fs.realpath(path.dirname(candidate))
+    if (!this._isWithinBase(realParent, root)) {
+      throw new Error(`Acesso negado: o diretório de destino '${targetPath}' resolve para fora do workspace autorizado.`)
+    }
+
+    try {
+      const targetInfo = await fs.lstat(candidate)
+      if (targetInfo.isSymbolicLink()) {
+        throw new Error('Acesso negado: não é permitido sobrescrever links simbólicos.')
+      }
+      const realTarget = await fs.realpath(candidate)
+      if (!this._isWithinBase(realTarget, root)) {
+        throw new Error(`Acesso negado: o arquivo '${targetPath}' resolve para fora do workspace autorizado.`)
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+
+    return path.join(realParent, path.basename(candidate))
   }
 
   /**
@@ -42,7 +84,10 @@ export class PracticalTools {
     if (!relativePath || !query) {
       throw new Error('relativePath e query são obrigatórios.')
     }
-    const safePath = this._resolveSafePath(relativePath)
+    const safePath = await this._resolveExistingSafePath(relativePath)
+    const fileInfo = await fs.stat(safePath)
+    if (!fileInfo.isFile()) throw new Error('O caminho informado não é um arquivo regular.')
+    if (fileInfo.size > 5 * 1024 * 1024) throw new Error('Arquivo excede o limite de leitura de 5 MB.')
     const content = await fs.readFile(safePath, 'utf8')
     const lines = content.split(/\r?\n/)
     const matches = []
@@ -69,7 +114,9 @@ export class PracticalTools {
    * 2. analyze_project_code: Analisa estrutura de arquivos e extensões
    */
   async analyzeProjectCode({ subDirectory = '' } = {}) {
-    const targetDir = this._resolveSafePath(subDirectory)
+    const targetDir = await this._resolveExistingSafePath(subDirectory)
+    const targetInfo = await fs.stat(targetDir)
+    if (!targetInfo.isDirectory()) throw new Error('O caminho informado não é um diretório.')
     const stats = {
       totalFiles: 0,
       totalDirectories: 0,
@@ -208,9 +255,13 @@ export class PracticalTools {
   async networkDiagnostic({ host = '127.0.0.1', port = 80 } = {}) {
     // Permitido apenas IPs locais e hosts conhecidos
     const cleanHost = String(host).trim().toLowerCase()
+    const targetPort = Number(port)
     const allowed = ['127.0.0.1', 'localhost', '1.1.1.1', '8.8.8.8']
     if (!allowed.includes(cleanHost)) {
       throw new Error(`Host '${cleanHost}' não está na allowlist segura de diagnóstico de rede.`)
+    }
+    if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+      throw new Error('A porta deve ser um inteiro entre 1 e 65535.')
     }
 
     const start = Date.now()
@@ -239,14 +290,14 @@ export class PracticalTools {
       socket.on('close', () => {
         resolve({
           host: cleanHost,
-          port: Number(port),
+          port: targetPort,
           status,
           latencyMs,
           interfaces: Object.keys(os.networkInterfaces()).length
         })
       })
 
-      socket.connect(Number(port), cleanHost)
+      socket.connect(targetPort, cleanHost)
     })
   }
 
@@ -271,7 +322,7 @@ export class PracticalTools {
    */
   async exportReport({ targetFile, title = 'Relatório JARVIS 3.0', content = '' }) {
     if (!targetFile) throw new Error('targetFile é obrigatório.')
-    const safePath = this._resolveSafePath(targetFile)
+    const safePath = await this._resolveSafeOutputPath(targetFile)
 
     const markdownDoc = [
       `# ${title}`,

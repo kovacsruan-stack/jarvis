@@ -252,6 +252,46 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
     assert.equal(circuitBreaker.getState('openrouter').state, 'CLOSED');
   });
 
+  await t.test('Router respeita provedores excluídos por política de segurança de hardware', async () => {
+    const calls = []
+    const ollama = {
+      name: 'ollama',
+      defaultModel: 'qwen3:1.7b',
+      isAvailable: () => true,
+      chatStream: async function* () {
+        calls.push('ollama')
+        yield { type: 'text_delta', content: 'local' }
+      },
+    }
+    const openrouter = {
+      name: 'openrouter',
+      defaultModel: 'openrouter/free',
+      isAvailable: () => true,
+      chatStream: async function* () {
+        calls.push('openrouter')
+        yield { type: 'text_delta', content: 'fallback seguro' }
+      },
+    }
+    const router = new ProviderRouter({
+      providers: [ollama, openrouter],
+      fallbackOrder: ['gemini', 'openrouter', 'ollama'],
+    })
+    const chunks = []
+
+    for await (const chunk of router.chatStream({
+      messages: [{ role: 'user', content: 'Responda com segurança.' }],
+      preferredProvider: 'openrouter',
+      model: 'openrouter/free',
+      excludeProviders: ['ollama'],
+    })) {
+      chunks.push(chunk)
+    }
+
+    assert.deepEqual(calls, ['openrouter'])
+    assert.equal(chunks[0].provider, 'openrouter')
+    assert.equal(chunks[0].content, 'fallback seguro')
+  })
+
   await t.test('Router possui padrão de timeout de 12 segundos e executa fallback quando o provedor trava', async () => {
     const defaultRouter = new ProviderRouter();
     assert.equal(defaultRouter.firstChunkTimeoutMs, 12000, 'Timeout padrão deve ser exatamente 12000ms');
