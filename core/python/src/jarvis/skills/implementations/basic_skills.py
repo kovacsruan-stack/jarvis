@@ -188,6 +188,7 @@ class SaveMemorySkill(Skill):
                 ParameterSchema(name="key", type_=str, required=True, description="Identificador da memória"),
                 ParameterSchema(name="value", type_=str, required=True, description="Conteúdo textual a memorizar"),
                 ParameterSchema(name="category", type_=str, required=False, default="fact", description="Categoria"),
+                ParameterSchema(name="importance", type_=int, required=False, default=5, description="Prioridade da memória de 1 a 10"),
             ],
         )
 
@@ -209,6 +210,7 @@ class SaveMemorySkill(Skill):
             workspace=ws,
             is_permanent=True,
             is_explicit=True,
+            importance=validated.get("importance", 5),
         )
         if ok:
             return SkillResult(success=True, output=f"Informação registrada com sucesso no workspace '{ws}'.")

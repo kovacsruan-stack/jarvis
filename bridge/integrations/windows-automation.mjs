@@ -3,6 +3,7 @@ import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { BackendType, windowControllerLock } from '../windows_automation_contract.mjs'
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const PYTHON_ROOT = join(ROOT, 'core', 'python')
@@ -68,8 +69,8 @@ export class WindowsAutomationWorker {
   onStdout(chunk) {
     this.stdoutBuffer += chunk
     if (Buffer.byteLength(this.stdoutBuffer, 'utf8') > MAX_LINE_BYTES) {
-      this.child?.kill()
       this.failAll('O worker retornou uma resposta maior que o limite permitido.')
+      this.child?.kill()
       return
     }
 
@@ -112,16 +113,25 @@ export class WindowsAutomationWorker {
   }
 
   request(action, params = {}) {
+    if (typeof action !== 'string' || !action.trim()) {
+      return Promise.reject(new TypeError('Ação de automação inválida.'))
+    }
+
+    const id = String(++this.nextId)
+    let payload
+    try {
+      payload = JSON.stringify({ id, action, params })
+    } catch {
+      return Promise.reject(new TypeError('Solicitação de automação não serializável.'))
+    }
+    if (Buffer.byteLength(payload, 'utf8') > 16_384) {
+      return Promise.reject(new Error('Solicitação excede o tamanho permitido.'))
+    }
+
     this.ensureStarted()
     const child = this.child
     if (!child?.stdin?.writable) {
       return Promise.reject(new Error('Canal do worker de automação indisponível.'))
-    }
-
-    const id = String(++this.nextId)
-    const payload = JSON.stringify({ id, action, params })
-    if (Buffer.byteLength(payload, 'utf8') > 16_384) {
-      return Promise.reject(new Error('Solicitação excede o tamanho permitido.'))
     }
 
     return new Promise((resolve, reject) => {
@@ -163,7 +173,40 @@ export class WindowsAutomationWorker {
   }
 }
 
+export class WindowsAutomationController {
+  constructor({ worker, lock = windowControllerLock, backend = BackendType.PYWINAUTO } = {}) {
+    if (!worker || typeof worker.request !== 'function') {
+      throw new TypeError('worker de automação inválido.')
+    }
+    this.worker = worker
+    this.lock = lock
+    this.backend = backend
+  }
+
+  listWindows() {
+    return this.worker.request('list_windows')
+  }
+
+  inspectWindow({ handle, depth = 3 } = {}) {
+    if (!Number.isSafeInteger(handle) || handle <= 0) {
+      return Promise.reject(new TypeError('handle deve ser um inteiro positivo.'))
+    }
+    if (!Number.isInteger(depth) || depth < 0 || depth > 5) {
+      return Promise.reject(new RangeError('depth deve ficar entre 0 e 5.'))
+    }
+
+    const leaseTimeoutMs = Math.min(600_000, Math.max(30_000, (this.worker.timeoutMs || 7_000) + 5_000))
+    return this.lock.runExclusive(
+      String(handle),
+      this.backend,
+      () => this.worker.request('inspect_window', { handle, depth }),
+      { leaseTimeoutMs },
+    )
+  }
+}
+
 export function createWindowsAutomationServer({ worker = new WindowsAutomationWorker() } = {}) {
+  const controller = new WindowsAutomationController({ worker })
   return createSdkMcpServer({
     name: 'jarvis_pywinauto',
     version: '1.0.0',
@@ -176,7 +219,7 @@ export function createWindowsAutomationServer({ worker = new WindowsAutomationWo
         'Lista janelas visíveis com título e metadados limitados. Consulta somente leitura.',
         z.object({}).strict(),
         async () => ({
-          content: [{ type: 'text', text: JSON.stringify(await worker.request('list_windows')) }],
+          content: [{ type: 'text', text: JSON.stringify(await controller.listWindows()) }],
         }),
       ),
       tool(
@@ -189,7 +232,7 @@ export function createWindowsAutomationServer({ worker = new WindowsAutomationWo
         async ({ handle, depth = 3 }) => ({
           content: [{
             type: 'text',
-            text: JSON.stringify(await worker.request('inspect_window', { handle, depth })),
+            text: JSON.stringify(await controller.inspectWindow({ handle, depth })),
           }],
         }),
       ),

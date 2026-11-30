@@ -19,16 +19,19 @@ test('1. Inicialização do worker Python e health check', async () => {
   assert.ok(health.workspaces.includes('development'))
 })
 
-test('2. Registro e integridade das 17 ferramentas MCP do jarvis_core', () => {
+test('2. Registro e integridade das 22 ferramentas MCP do jarvis_core', () => {
   const core = createLegacyCore()
   const regTools = core.server.instance?._registeredTools || core.server._registeredTools || {}
   const registeredTools = Object.keys(regTools)
-  assert.equal(registeredTools.length, 17, `Esperado 17 ferramentas, encontrado ${registeredTools.length}`)
+  assert.equal(registeredTools.length, 22, `Esperado 22 ferramentas, encontrado ${registeredTools.length}`)
 
   const expectedTools = [
     'get_memory_context',
     'search_memory',
     'save_memory',
+    'list_memory',
+    'get_memory_stats',
+    'backup_memory_database',
     'delete_memory',
     'get_recent_history',
     'list_workspaces',
@@ -37,6 +40,8 @@ test('2. Registro e integridade das 17 ferramentas MCP do jarvis_core', () => {
     'open_app',
     'search_file',
     'home_assistant_status',
+    'list_home_assistant_entities',
+    'get_home_assistant_entity_state',
     'control_home_assistant',
     'execute_plan',
     'approve_plan',

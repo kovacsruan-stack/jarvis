@@ -25,6 +25,7 @@ import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { createLegacyCore } from './legacy-core.mjs'
 import { createIntegrationsServer } from './integrations.mjs'
+import { createWindowsAutomationServer } from './integrations/windows-automation.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -1307,12 +1308,14 @@ wss.on('connection', (socket) => {
   // A memória SQLite é compartilhada entre sockets; cada conexão mantém seu session_id.
   const legacyCore = createLegacyCore()
   const integrationsServer = createIntegrationsServer({ mcpServerNames: Object.keys(MCP_SERVERS) })
+  const windowsAutomationServer = createWindowsAutomationServer()
   const jarvisSessionId = randomUUID()
 
   const socketMcpServers = {
     ...MCP_SERVERS,
     jarvis_core: legacyCore.server,
     jarvis_integrations: integrationsServer,
+    jarvis_pywinauto: windowsAutomationServer,
     jarvis: displayServer(
       (panel) => send({ type: 'panel', panel }),
       (blade) => send({ type: 'blade', blade }),
@@ -1335,7 +1338,7 @@ wss.on('connection', (socket) => {
 
     send({
       type: 'ready',
-      servers: ['jarvis', 'jarvis_core', 'jarvis_integrations', 'jarvis_ui', 'jarvis_chrome', 'jarvis_eyes', 'gemini', 'groq', 'openrouter', 'ollama'],
+      servers: ['jarvis', 'jarvis_core', 'jarvis_integrations', 'jarvis_pywinauto', 'jarvis_ui', 'jarvis_chrome', 'jarvis_eyes', 'gemini', 'groq', 'openrouter', 'ollama'],
     })
 
     socket.on('message', async (raw) => {

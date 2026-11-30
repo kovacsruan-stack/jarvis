@@ -49,7 +49,7 @@ class InvalidWorkspaceError(ValueError):
 
 
 class MemoryManager:
-    CURRENT_SCHEMA_VERSION = 5
+    CURRENT_SCHEMA_VERSION = 6
 
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or DEFAULT_DB_PATH
@@ -395,6 +395,26 @@ class MemoryManager:
                 conn.commit()
                 LOGGER.info("Migra????o v5 aplicada: tokens antigos de aprova????o removidos do SQLite.")
 
+            # Migração v6: importância explícita para recuperação hierárquica.
+            if current_version < 6:
+                cur.execute("PRAGMA table_info(memories)")
+                memory_columns = {column["name"] for column in cur.fetchall()}
+                if "importance" not in memory_columns:
+                    cur.execute(
+                        "ALTER TABLE memories ADD COLUMN importance INTEGER NOT NULL "
+                        "DEFAULT 5 CHECK (importance BETWEEN 1 AND 10)"
+                    )
+                cur.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_memories_workspace_importance "
+                    "ON memories(workspace, importance DESC, updated_at DESC)"
+                )
+                cur.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (6, ?)",
+                    (datetime.datetime.now().isoformat(),),
+                )
+                conn.commit()
+                LOGGER.info("Migração v6 aplicada: prioridade explícita de memórias.")
+
             # Verifica disponibilidade do FTS5
             try:
                 cur.execute("SELECT 1 FROM memories_fts LIMIT 1")
@@ -438,14 +458,17 @@ class MemoryManager:
         is_permanent: bool = True,
         is_explicit: bool = True,
         expires_days: int | None = None,
+        importance: int = 5,
     ) -> bool:
-        """Armazena ou atualiza uma memória vinculada a um workspace, aplicando filtro de segurança."""
+        """Armazena uma memória com prioridade explícita de 1 a 10 e filtro de segurança."""
         clean_key = key.strip().lower()
         clean_val = value.strip()
         ws = self.normalize_workspace(workspace)
 
         if not clean_key or not clean_val:
             return False
+        if isinstance(importance, bool) or not isinstance(importance, int) or not 1 <= importance <= 10:
+            raise ValueError("importance deve ser um inteiro entre 1 e 10.")
 
         if self.contains_sensitive_data(clean_val) or self.contains_sensitive_data(clean_key):
             LOGGER.warning("Tentativa de gravar dado sensível (senha/chave/segredo) bloqueada pela política de privacidade.")
@@ -460,14 +483,18 @@ class MemoryManager:
             cur = conn.cursor()
             cur.execute(
                 """
-                INSERT INTO memories (category, key, value, workspace, confidence, is_permanent, is_explicit, created_at, updated_at, expires_at)
-                VALUES (?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?)
+                INSERT INTO memories (
+                    category, key, value, workspace, confidence, is_permanent,
+                    is_explicit, importance, created_at, updated_at, expires_at
+                )
+                VALUES (?, ?, ?, ?, 1.0, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(workspace, key) DO UPDATE SET
                     value = excluded.value,
                     category = excluded.category,
                     workspace = excluded.workspace,
                     is_permanent = excluded.is_permanent,
                     is_explicit = excluded.is_explicit,
+                    importance = excluded.importance,
                     updated_at = excluded.updated_at,
                     expires_at = excluded.expires_at
                 """,
@@ -478,6 +505,7 @@ class MemoryManager:
                     ws,
                     1 if is_permanent else 0,
                     1 if is_explicit else 0,
+                    importance,
                     now,
                     now,
                     expires_at,
@@ -511,7 +539,19 @@ class MemoryManager:
         limit: int = 5,
     ) -> list[dict[str, Any]]:
         """Pesquisa memórias no workspace selecionado usando FTS5 quando disponível ou LIKE."""
-        terms = [t.strip().lower() for t in query.split() if len(t.strip()) >= 2]
+        stopwords = {
+            "a", "ao", "aos", "as", "com", "da", "das", "de", "do", "dos",
+            "e", "em", "entre", "essa", "esse", "esta", "este", "eu", "foi",
+            "isso", "isto", "me", "minha", "meu", "na", "nas", "no", "nos",
+            "o", "os", "ou", "para", "pela", "pelas", "pelo", "pelos",
+            "por", "qual", "quando", "que", "quem", "se", "sem", "sua",
+            "suas", "seu", "seus", "um", "uma", "umas", "uns", "voce",
+            "voces", "já", "ja", "não", "nao",
+        }
+        terms = [
+            term for term in (token.strip().casefold() for token in query.split())
+            if len(term) >= 2 and term not in stopwords
+        ]
         if not terms:
             return []
 
@@ -523,7 +563,8 @@ class MemoryManager:
             try:
                 fts_query = " OR ".join(f'"{t}"*' for t in terms)
                 sql = """
-                    SELECT m.category, m.key, m.value, m.workspace, m.updated_at
+                    SELECT m.category, m.key, m.value, m.workspace, m.importance,
+                           bm25(memories_fts) AS relevance
                     FROM memories_fts f
                     JOIN memories m ON f.rowid = m.id
                     WHERE memories_fts MATCH ?
@@ -535,7 +576,7 @@ class MemoryManager:
                     sql += " AND m.category = ?"
                     params.append(category)
 
-                sql += " LIMIT ?"
+                sql += " ORDER BY relevance ASC, m.importance DESC, m.updated_at DESC LIMIT ?"
                 params.append(limit)
 
                 with self._get_connection() as conn:
@@ -549,7 +590,11 @@ class MemoryManager:
                                 "key": r["key"],
                                 "value": r["value"],
                                 "workspace": r["workspace"],
-                                "score": 1.0,
+                                "importance": int(r["importance"]),
+                                "score": round(
+                                    abs(float(r["relevance"])) /
+                                    (1.0 + abs(float(r["relevance"]))), 4
+                                ),
                             }
                             for r in rows
                         ]
@@ -558,7 +603,7 @@ class MemoryManager:
 
         # 2. Fallback resiliente via LIKE e contagem de termos
         sql = """
-            SELECT category, key, value, workspace, updated_at
+            SELECT category, key, value, workspace, updated_at, importance
             FROM memories
             WHERE (expires_at IS NULL OR expires_at > ?)
               AND workspace = ?
@@ -583,10 +628,11 @@ class MemoryManager:
                     "key": row["key"],
                     "value": row["value"],
                     "workspace": row["workspace"],
-                    "score": score,
+                    "importance": int(row["importance"]),
+                    "score": score * 100 + int(row["importance"]) * 2,
                 })
 
-        matched.sort(key=lambda x: x["score"], reverse=True)
+        matched.sort(key=lambda x: (x["score"], x["importance"]), reverse=True)
         return matched[:limit]
 
     def list_memories(
@@ -594,26 +640,113 @@ class MemoryManager:
         category: str | None = None,
         workspace: str = "personal",
         limit: int = 50,
+        min_importance: int = 1,
     ) -> list[dict[str, Any]]:
-        """Lista memórias gravadas dentro de um workspace."""
+        """Lista memórias do workspace, priorizando as que têm maior importância."""
+        if isinstance(min_importance, bool) or not isinstance(min_importance, int) or not 1 <= min_importance <= 10:
+            raise ValueError("min_importance deve ser um inteiro entre 1 e 10.")
+        safe_limit = max(1, min(int(limit), 100))
         ws = self.normalize_workspace(workspace)
         now = datetime.datetime.now().isoformat()
         sql = """
-            SELECT id, category, key, value, workspace, is_explicit, updated_at
+            SELECT id, category, key, value, workspace, is_explicit,
+                   importance, updated_at
             FROM memories
-            WHERE workspace = ? AND (expires_at IS NULL OR expires_at > ?)
+            WHERE workspace = ? AND importance >= ?
+              AND (expires_at IS NULL OR expires_at > ?)
         """
-        params: list[Any] = [ws, now]
+        params: list[Any] = [ws, min_importance, now]
         if category:
             sql += " AND category = ?"
             params.append(category)
-        sql += " ORDER BY updated_at DESC LIMIT ?"
-        params.append(limit)
+        sql += " ORDER BY importance DESC, updated_at DESC LIMIT ?"
+        params.append(safe_limit)
 
         with self._get_connection() as conn:
             cur = conn.cursor()
             cur.execute(sql, params)
             return [dict(r) for r in cur.fetchall()]
+
+    def backup_database(self) -> dict[str, Any]:
+        """Cria snapshot consistente do SQLite em disco sem modificar a base de origem."""
+        if not self.db_path.is_file():
+            raise FileNotFoundError("Banco de memória não encontrado.")
+
+        backup_dir = self.db_path.parent / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.datetime.now(datetime.timezone.utc)
+        filename = "jarvis_memory_" + timestamp.strftime("%Y%m%dT%H%M%S%fZ") + ".db"
+        target_path = backup_dir / filename
+        temporary_path = backup_dir / (filename + ".tmp")
+
+        source: sqlite3.Connection | None = None
+        destination: sqlite3.Connection | None = None
+        try:
+            source = self._get_connection()
+            destination = sqlite3.connect(str(temporary_path), timeout=10.0)
+            destination.execute("PRAGMA busy_timeout=5000")
+            source.backup(destination, pages=256, sleep=0.05)
+            destination.commit()
+            destination.close()
+            destination = None
+            source.close()
+            source = None
+
+            verification = sqlite3.connect(str(temporary_path), timeout=10.0)
+            try:
+                integrity = verification.execute("PRAGMA quick_check").fetchone()
+                if not integrity or integrity[0] != "ok":
+                    raise sqlite3.DatabaseError("O backup falhou na verificação de integridade.")
+            finally:
+                verification.close()
+
+            temporary_path.replace(target_path)
+            return {
+                "path": str(target_path),
+                "size_bytes": target_path.stat().st_size,
+                "created_at": timestamp.isoformat(),
+                "integrity": "ok",
+            }
+        except Exception:
+            if destination is not None:
+                destination.close()
+            if source is not None:
+                source.close()
+            temporary_path.unlink(missing_ok=True)
+            raise
+
+    def memory_stats(self, workspace: str = "personal") -> dict[str, Any]:
+        """Retorna métricas de memória sem revelar os valores armazenados."""
+        ws = self.normalize_workspace(workspace)
+        now = datetime.datetime.now().isoformat()
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN importance >= 8 THEN 1 ELSE 0 END) AS important,
+                       SUM(CASE WHEN category = 'preference' THEN 1 ELSE 0 END) AS preferences,
+                       SUM(CASE WHEN category = 'project' THEN 1 ELSE 0 END) AS projects,
+                       SUM(CASE WHEN category = 'task' THEN 1 ELSE 0 END) AS tasks
+                FROM memories
+                WHERE workspace = ? AND (expires_at IS NULL OR expires_at > ?)
+                """,
+                (ws, now),
+            ).fetchone()
+            backup_dir = self.db_path.parent / "backups"
+            backup_files = list(backup_dir.glob("jarvis_memory_*.db")) if backup_dir.is_dir() else []
+            backup_size = sum(item.stat().st_size for item in backup_files if item.is_file())
+            return {
+                "workspace": ws,
+                "total": int(row["total"] or 0),
+                "important": int(row["important"] or 0),
+                "preferences": int(row["preferences"] or 0),
+                "projects": int(row["projects"] or 0),
+                "tasks": int(row["tasks"] or 0),
+                "fts5_available": self._fts5_available,
+                "database_size_bytes": self.db_path.stat().st_size if self.db_path.is_file() else 0,
+                "backup_count": len(backup_files),
+                "backup_size_bytes": backup_size,
+            }
 
     def forget(self, key: str, workspace: str | None = "personal") -> bool:
         """Delete a memory only from the requested workspace."""

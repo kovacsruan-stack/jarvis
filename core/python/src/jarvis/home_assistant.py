@@ -2,14 +2,26 @@
 from __future__ import annotations
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 LOGGER = logging.getLogger(__name__)
+MAX_RESPONSE_BYTES = 1_000_000
+ALLOWED_ENTITY_DOMAINS = frozenset({
+    "light", "switch", "sensor", "binary_sensor", "climate",
+    "cover", "scene", "media_player", "automation",
+})
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *_args: Any, **_kwargs: Any):
+        return None
+
 
 class HomeAssistantError(RuntimeError):
     """Falha controlada de comunicação ou execução com o Home Assistant."""
@@ -33,6 +45,7 @@ class HomeAssistantClient:
         self._base_url = base_url.rstrip("/")
         self._token = (token or "").strip()
         self._timeout = max(1.0, min(float(timeout_seconds), 15.0))
+        self._opener = build_opener(_RejectRedirects())
 
     @property
     def is_configured(self) -> bool:
@@ -51,8 +64,10 @@ class HomeAssistantClient:
             },
         )
         try:
-            with urlopen(request, timeout=self._timeout) as response:
-                body = response.read()
+            with self._opener.open(request, timeout=self._timeout) as response:
+                body = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise HomeAssistantError("RESPONSE_TOO_LARGE")
                 if not body:
                     return None
                 return json.loads(body.decode("utf-8"))
@@ -70,6 +85,120 @@ class HomeAssistantClient:
             raise HomeAssistantError("CONNECTION_FAILED") from None
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise HomeAssistantError("INVALID_RESPONSE") from None
+
+    def probe(self) -> dict[str, Any]:
+        """Verifica disponibilidade HTTP sem enviar token nem seguir redirects."""
+        class RejectRedirects(HTTPRedirectHandler):
+            def redirect_request(self, *_args: Any, **_kwargs: Any):
+                return None
+
+        request = Request(
+            f"{self._base_url}/api/",
+            method="GET",
+            headers={"Accept": "application/json"},
+        )
+        opener = build_opener(RejectRedirects)
+        try:
+            with opener.open(request, timeout=self._timeout) as response:
+                body = response.read(16_385)
+                return {
+                    "reachable": True,
+                    "http_status": int(response.status),
+                    "reason": "RESPONSE_TOO_LARGE" if len(body) > 16_384 else "RESPONDING",
+                }
+        except HTTPError as exc:
+            if 300 <= exc.code < 400:
+                reason = "REDIRECT_BLOCKED"
+            elif exc.code in {401, 403}:
+                reason = "AUTH_REQUIRED" if exc.code == 401 else "ACCESS_FORBIDDEN"
+            else:
+                reason = f"HTTP_{exc.code}"
+            return {
+                "reachable": True,
+                "http_status": int(exc.code),
+                "reason": reason,
+            }
+        except (URLError, TimeoutError, OSError):
+            return {"reachable": False, "reason": "CONNECTION_FAILED"}
+
+    @staticmethod
+    def _safe_entity(item: dict[str, Any]) -> dict[str, Any]:
+        entity_id = item.get("entity_id")
+        attributes = item.get("attributes")
+        if not isinstance(entity_id, str) or "." not in entity_id:
+            raise HomeAssistantError("INVALID_ENTITY_RESPONSE")
+        attrs = attributes if isinstance(attributes, dict) else {}
+        safe_attributes = {
+            key: attrs[key]
+            for key in (
+                "friendly_name", "unit_of_measurement", "device_class",
+                "state_class", "icon", "supported_features", "current_position",
+                "current_temperature", "temperature", "hvac_mode",
+            )
+            if key in attrs and isinstance(attrs[key], (str, int, float, bool))
+        }
+        return {
+            "entity_id": entity_id,
+            "domain": entity_id.split(".", 1)[0],
+            "name": str(attrs.get("friendly_name") or entity_id),
+            "state": str(item.get("state", "unknown")),
+            "last_changed": item.get("last_changed"),
+            "last_updated": item.get("last_updated"),
+            "attributes": safe_attributes,
+        }
+
+    def get_entities(self, domain: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        """Lista entidades em modo somente leitura, retornando apenas atributos seguros."""
+        if domain is not None:
+            domain = domain.strip().lower()
+            if domain not in ALLOWED_ENTITY_DOMAINS:
+                raise ValueError("Domínio do Home Assistant não permitido.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit deve ficar entre 1 e 500.")
+
+        states = self._request("GET", "/api/states")
+        if not isinstance(states, list):
+            raise HomeAssistantError("INVALID_STATES_RESPONSE")
+
+        entities: list[dict[str, Any]] = []
+        for item in states:
+            if not isinstance(item, dict):
+                continue
+            entity_id = item.get("entity_id")
+            if not isinstance(entity_id, str) or "." not in entity_id:
+                continue
+            item_domain = entity_id.split(".", 1)[0]
+            if item_domain not in ALLOWED_ENTITY_DOMAINS:
+                continue
+            if domain is not None and item_domain != domain:
+                continue
+            entities.append(self._safe_entity(item))
+            if len(entities) >= limit:
+                break
+        return entities
+
+    def get_entity_state(self, entity_id: str) -> dict[str, Any]:
+        """Consulta o estado de uma entidade específica, sem executar serviços."""
+        if not isinstance(entity_id, str) or not re.fullmatch(
+            r"[a-z_]+\.[a-z0-9_]+", entity_id.strip().lower()
+        ):
+            raise ValueError("entity_id inválido.")
+        clean_entity_id = entity_id.strip().lower()
+        domain = clean_entity_id.split(".", 1)[0]
+        if domain not in ALLOWED_ENTITY_DOMAINS:
+            raise ValueError("Domínio do Home Assistant não permitido.")
+        try:
+            result = self._request(
+                "GET",
+                f"/api/states/{quote(clean_entity_id, safe='')}",
+            )
+        except HomeAssistantError as exc:
+            if str(exc) == "HTTP_404":
+                raise HomeAssistantError("ENTITY_NOT_FOUND") from None
+            raise
+        if not isinstance(result, dict):
+            raise HomeAssistantError("INVALID_ENTITY_RESPONSE")
+        return self._safe_entity(result)
 
     def get_lights(self) -> list[dict[str, Any]]:
         states = self._request("GET", "/api/states")

@@ -100,10 +100,15 @@ def initialize_home_assistant() -> tuple[HomeAssistantClient | None, dict[str, A
         timeout = float(config.get("timeout_seconds", 5.0))
         credential_store = WindowsCredentialStore()
         token = credential_store.get_home_assistant_token()
-        if not token:
-            return None, {"enabled": True, "configured": False, "reason": "CREDENTIAL_MISSING", "base_url": base_url}
         client = HomeAssistantClient(base_url=base_url, token=token, timeout_seconds=timeout)
-        return client, {"enabled": True, "configured": True, "base_url": base_url}
+        metadata = {
+            "enabled": True,
+            "configured": client.is_configured,
+            "base_url": base_url,
+        }
+        if not client.is_configured:
+            metadata["reason"] = "CREDENTIAL_MISSING"
+        return client, metadata
     except (OSError, ValueError, TypeError, json.JSONDecodeError, CredentialStoreError) as exc:
         LOGGER.warning("Home Assistant indisponível na inicialização (%s).", type(exc).__name__)
         return None, {"enabled": True, "configured": False, "reason": "INITIALIZATION_FAILED"}
@@ -181,6 +186,16 @@ def home_assistant_status() -> dict[str, Any]:
     if not status["enabled"] or home_assistant_client is None:
         status["reason"] = home_assistant_metadata.get("reason", "NOT_CONFIGURED")
         return status
+
+    if not status["configured"]:
+        # A probe não envia token: distingue servidor online de credencial ausente.
+        probe = home_assistant_client.probe()
+        status.update(probe)
+        status["configured"] = False
+        if probe.get("reachable"):
+            status["reason"] = "CREDENTIAL_MISSING"
+        return status
+
     try:
         states = home_assistant_client._request("GET", "/api/states")
         if not isinstance(states, list):
@@ -197,6 +212,44 @@ def home_assistant_status() -> dict[str, Any]:
     except HomeAssistantError as exc:
         status["error_code"] = str(exc)
     return status
+
+
+
+
+def home_assistant_entities(args: dict[str, Any]) -> dict[str, Any]:
+    if home_assistant_client is None or not home_assistant_client.is_configured:
+        return {
+            "success": False,
+            "error": "HOME_ASSISTANT_NOT_CONFIGURED",
+            "output": "A credencial do Home Assistant ainda não está configurada.",
+            "items": [],
+        }
+    domain = args.get("domain")
+    if domain is not None:
+        domain = require_text(domain, "domain", 32).casefold()
+    limit = args.get("limit", 100)
+    try:
+        items = home_assistant_client.get_entities(domain=domain, limit=limit)
+        return {"success": True, "count": len(items), "items": items}
+    except (HomeAssistantError, ValueError, TypeError) as exc:
+        return {"success": False, "error": str(exc), "items": []}
+
+
+def home_assistant_entity_state(args: dict[str, Any]) -> dict[str, Any]:
+    if home_assistant_client is None or not home_assistant_client.is_configured:
+        return {
+            "success": False,
+            "error": "HOME_ASSISTANT_NOT_CONFIGURED",
+            "output": "A credencial do Home Assistant ainda não está configurada.",
+        }
+    entity_id = require_text(args.get("entity_id"), "entity_id", 128)
+    try:
+        return {
+            "success": True,
+            "entity": home_assistant_client.get_entity_state(entity_id),
+        }
+    except (HomeAssistantError, ValueError, TypeError) as exc:
+        return {"success": False, "error": str(exc)}
 
 
 def memory_search(args: dict[str, Any]) -> dict[str, Any]:
@@ -216,26 +269,82 @@ def memory_search(args: dict[str, Any]) -> dict[str, Any]:
     return {"workspace": workspace, "count": len(safe_rows), "items": safe_rows}
 
 
+
+
+def memory_list(args: dict[str, Any]) -> dict[str, Any]:
+    workspace = require_workspace(args.get("workspace"))
+    ensure_cloud_memory_access(workspace)
+    category = args.get("category")
+    if category is not None:
+        category = require_text(category, "category", 40).casefold()
+    min_importance = args.get("min_importance", 1)
+    limit = args.get("limit", 30)
+    if isinstance(min_importance, bool) or not isinstance(min_importance, int) or not 1 <= min_importance <= 10:
+        raise ValueError("min_importance deve ser um inteiro entre 1 e 10.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("limit deve ser um inteiro entre 1 e 100.")
+
+    rows = manager.list_memories(
+        category=category,
+        workspace=workspace,
+        limit=limit,
+        min_importance=min_importance,
+    )
+    safe_rows = []
+    for row in rows:
+        item = dict(row)
+        if manager.contains_sensitive_data(str(item.get("value", ""))):
+            item["value"] = "[REDACTED_SENSITIVE_CONTENT]"
+        safe_rows.append(item)
+    return {"workspace": workspace, "count": len(safe_rows), "items": safe_rows}
+
+
+def memory_stats(args: dict[str, Any]) -> dict[str, Any]:
+    workspace = require_workspace(args.get("workspace"))
+    ensure_cloud_memory_access(workspace)
+    return manager.memory_stats(workspace=workspace)
+
+
 def memory_context(args: dict[str, Any]) -> dict[str, Any]:
     query = require_text(args.get("query"), "query", 2000)
     workspace = require_workspace(args.get("workspace"))
     ensure_cloud_memory_access(workspace, query)
-    rows = manager.search_memories(query, workspace=workspace, limit=3)
-    safe_rows = []
-    for row in rows:
+
+    # Fatos importantes persistem mesmo quando a consulta não repete as mesmas palavras.
+    pinned = manager.list_memories(workspace=workspace, min_importance=8, limit=3)
+    relevant = manager.search_memories(query, workspace=workspace, limit=4)
+    selected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for row in pinned + relevant:
+        key = str(row.get("key", ""))
         value = str(row.get("value", ""))
-        if manager.contains_sensitive_data(value):
+        if not key or key in seen or manager.contains_sensitive_data(value):
             continue
-        safe_rows.append(row)
+        seen.add(key)
+        selected.append(row)
+        if len(selected) >= 6:
+            break
+
     lines = [f"Contexto persistente [WORKSPACE: {workspace.upper()}]:"]
-    lines.extend(f"- [{row['category'].upper()}] {row['key']}: {row['value']}" for row in safe_rows)
-    return {"workspace": workspace, "context": "\n".join(lines) if safe_rows else ""}
+    for row in selected:
+        importance = int(row.get("importance", 5))
+        marker = "IMPORTANTE" if importance >= 8 else "memória"
+        lines.append(
+            f"- [{marker} {importance}/10] [{str(row['category']).upper()}] "
+            f"{row['key']}: {row['value']}"
+        )
+    context = "\n".join(lines) if selected else ""
+    return {"workspace": workspace, "count": len(selected), "context": context}
 
 
 def memory_save(args: dict[str, Any]) -> dict[str, Any]:
     key = require_text(args.get("key"), "key", 120).casefold()
     value = require_text(args.get("value"), "value", 2000)
     category = require_text(args.get("category", "fact"), "category", 40).casefold()
+    importance = args.get("importance", 5)
+    if isinstance(importance, bool) or not isinstance(importance, int) or not 1 <= importance <= 10:
+        raise ValueError("importance deve ser um inteiro entre 1 e 10.")
     workspace = require_workspace(args.get("workspace"))
     token = args.get("approval_token")
     if token is not None:
@@ -244,7 +353,7 @@ def memory_save(args: dict[str, Any]) -> dict[str, Any]:
         return {"success": False, "error": "SENSITIVE_DATA_BLOCKED",
                 "output": "Bloqueado: o conteúdo contém dados sensíveis."}
     return serialize_skill(dispatcher.dispatch(
-        "save_memory", {"key": key, "value": value, "category": category},
+        "save_memory", {"key": key, "value": value, "category": category, "importance": importance},
         make_context(workspace, token, "direct-memory", "save-memory"),
     ))
 
@@ -368,6 +477,12 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"recorded": True}
     if action == "memory_search":
         return memory_search(args)
+    if action == "memory_list":
+        return memory_list(args)
+    if action == "memory_stats":
+        return memory_stats(args)
+    if action == "memory_backup":
+        return manager.backup_database()
     if action == "memory_save":
         return memory_save(args)
     if action == "memory_delete":
@@ -404,6 +519,10 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
         return run_skill("search_file", skill_args, workspace)
     if action == "home_assistant_status":
         return home_assistant_status()
+    if action == "home_assistant_entities":
+        return home_assistant_entities(args)
+    if action == "home_assistant_entity_state":
+        return home_assistant_entity_state(args)
     if action == "home_assistant_control":
         if home_assistant_client is None or not home_assistant_client.is_configured:
             return {"success": False, "error": "HOME_ASSISTANT_NOT_CONFIGURED",

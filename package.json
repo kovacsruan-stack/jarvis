@@ -15,6 +15,7 @@
     "lint": "oxlint",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "test:progressive": "node test/progressive_battery.mjs",
+    "test:scale": "node --test test/assistant-scale-simulations.test.mjs test/assistant-tools.test.mjs test/ollama-provider-config.test.mjs && \"core\\python\\.runtime\\python\\python.exe\" -m pytest -q core\\python\\tests\\test_assistant_scale_simulations.py core\\python\\tests\\test_memory_priority.py core\\python\\tests\\test_assistant_memory_context.py core\\python\\tests\\test_home_assistant_client.py core\\python\\tests\\test_home_assistant_skill.py",
     "test:python": "\"core\\python\\.runtime\\python\\python.exe\" -m pytest -q core\\python\\tests",
     "lint:python": "\"core\\python\\.runtime\\python\\python.exe\" -m ruff check core\\python\\src\\jarvis core\\python\\tests core\\python\\worker.py",
     "runtime:setup": "powershell -ExecutionPolicy Bypass -File scripts/bootstrap-runtime.ps1",
@@ -23,7 +24,8 @@
     "bridge:writes": "node bridge/server.mjs --writes",
     "setup": "node scripts/setup.mjs",
     "desktop": "electron .",
-    "test:promptfoo": "node scripts/run-promptfoo-eval.mjs"
+    "test:promptfoo": "node scripts/run-promptfoo-eval.mjs",
+    "test:brain:live": "node scripts/run-live-brain-diagnostic.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.220",

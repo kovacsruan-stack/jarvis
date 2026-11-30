@@ -13,7 +13,11 @@ import { ToolRegistry } from './tools.mjs';
 import { AgentRunner } from './agent_runner.mjs';
 import { FREE_MODELS } from './model_registry.mjs';
 import { financialToolDefinition } from './financial_calculator.mjs';
+import { basicCalculatorToolDefinition } from './basic_calculator.mjs';
 import { openAppToolDefinition } from './app_launcher.mjs';
+import { createAssistantTools } from './assistant_tools.mjs';
+import { HardwareResourceManager, ModelLifecycleManager } from './hardware_optimizer.mjs';
+import { JarvisAgentCoordinator, SPECIALIZED_AGENT_TYPES } from './specialized_agents.mjs';
 
 let sharedRouter = null;
 
@@ -53,7 +57,11 @@ export function createAgentRunner({ mcpServers = {}, allowWrites = false } = {})
   }
 
   toolRegistry.registerTool(financialToolDefinition.name, financialToolDefinition);
+  toolRegistry.registerTool(basicCalculatorToolDefinition.name, basicCalculatorToolDefinition);
   toolRegistry.registerTool(openAppToolDefinition.name, openAppToolDefinition);
+  for (const assistantTool of createAssistantTools()) {
+    toolRegistry.registerTool(assistantTool.name, assistantTool);
+  }
 
   return new AgentRunner({
     router,
@@ -71,5 +79,12 @@ export {
   usageTracker,
   ToolRegistry,
   AgentRunner,
-  FREE_MODELS
+  FREE_MODELS,
+  financialToolDefinition,
+  basicCalculatorToolDefinition,
+  createAssistantTools,
+  HardwareResourceManager,
+  ModelLifecycleManager,
+  JarvisAgentCoordinator,
+  SPECIALIZED_AGENT_TYPES
 };

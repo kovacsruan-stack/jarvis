@@ -2,6 +2,8 @@ const WORKSPACES = new Set(['personal', 'ads', 'development', 'treinador_ruan', 
 const MAX_QUERY_LENGTH = 1000
 const MAX_RESPONSE_BYTES = 1_000_000
 
+import { readBoundedResponseText } from './http.mjs'
+
 function validateBaseUrl(value) {
   let url
   try {
@@ -63,6 +65,7 @@ export class Mem0LocalProvider {
       throw new RangeError('limit deve ser um inteiro entre 1 e 20.')
     }
 
+    const scopedUserId = workspaceUserId(workspace)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     const url = new URL('search', this.baseUrl)
@@ -77,16 +80,13 @@ export class Mem0LocalProvider {
         },
         body: JSON.stringify({
           query: query.trim(),
-          user_id: workspaceUserId(workspace),
+          user_id: scopedUserId,
         }),
         signal: controller.signal,
         redirect: 'error',
       })
 
-      const body = await response.text()
-      if (Buffer.byteLength(body, 'utf8') > this.maxResponseBytes) {
-        throw new Error('A resposta Mem0 excedeu o limite permitido.')
-      }
+      const body = await readBoundedResponseText(response, this.maxResponseBytes, 'Mem0')
       if (!response.ok) throw new Error('Mem0 respondeu HTTP ' + response.status + '.')
 
       let payload
@@ -100,12 +100,20 @@ export class Mem0LocalProvider {
         Array.isArray(payload.memories) ? payload.memories : null
       if (!matches) throw new Error('Mem0 retornou uma estrutura de busca inválida.')
 
-      return matches.slice(0, limit).map((item) => ({
-        id: String(item.id ?? ''),
-        memory: String(item.memory ?? item.text ?? ''),
-        score: Number.isFinite(Number(item.score)) ? Number(item.score) : null,
-        workspace,
-      }))
+      return matches.slice(0, limit).map((item) => {
+        const returnedUserId = item.user_id ?? item.metadata?.user_id
+        if (returnedUserId !== undefined && returnedUserId !== scopedUserId) {
+          throw new Error('Mem0 retornou memória associada a outro workspace.')
+        }
+        return {
+          id: String(item.id ?? ''),
+          memory: String(item.memory ?? item.text ?? ''),
+          score: Number.isFinite(Number(item.score)) ? Number(item.score) : null,
+          workspace,
+          source: 'mem0',
+          untrusted: true,
+        }
+      })
     } catch (error) {
       if (controller.signal.aborted) throw new Error('Tempo limite ao consultar Mem0 local.')
       if (error instanceof TypeError || error instanceof RangeError) throw error

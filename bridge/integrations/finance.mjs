@@ -1,6 +1,7 @@
 import { mkdir } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readBoundedResponseText } from './http.mjs'
 import { dirname, join } from 'node:path'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -91,6 +92,8 @@ function safeAccount(account) {
     currencyCode: account.currency_code ? String(account.currency_code) : null,
     balance: account.current_balance ?? account.balance ?? null,
     active: account.active !== false,
+    source: 'firefly-iii',
+    untrusted: true,
   }
 }
 
@@ -138,10 +141,7 @@ export class FireflyIIIProvider {
         redirect: 'error',
       })
 
-      const body = await response.text()
-      if (Buffer.byteLength(body, 'utf8') > this.maxResponseBytes) {
-        throw new Error('A resposta do Firefly III excedeu o limite permitido.')
-      }
+      const body = await readBoundedResponseText(response, this.maxResponseBytes, 'Firefly III')
       if (!response.ok) {
         throw new Error('Firefly III respondeu HTTP ' + response.status + '.')
       }
@@ -195,8 +195,12 @@ export class FireflyIIIProvider {
             amount: String(transaction.amount ?? ''),
             currencyCode: String(transaction.currency_code ?? ''),
             description: String(transaction.description ?? ''),
+            source: 'firefly-iii',
+            untrusted: true,
           }))
         : [],
+      source: 'firefly-iii',
+      untrusted: true,
     }))
   }
 }
@@ -226,10 +230,13 @@ export class ActualBudgetProvider {
     this.api = null
     this.initialized = false
     this.initializing = null
+    this.closing = false
+    this.closed = false
     this.name = 'actual-budget'
   }
 
   async initialize() {
+    if (this.closed || this.closing) throw new Error('Sessão do Actual Budget está encerrando ou encerrada.')
     if (this.initialized) return
     if (this.initializing) return this.initializing
 
@@ -283,6 +290,8 @@ export class ActualBudgetProvider {
       offBudget: Boolean(account.offbudget),
       closed: Boolean(account.closed),
       balance: account.balance ?? null,
+      source: 'actual-budget',
+      untrusted: true,
     }))
   }
 
@@ -307,14 +316,34 @@ export class ActualBudgetProvider {
       category: String(transaction.category ?? ''),
       notes: String(transaction.notes ?? ''),
       cleared: Boolean(transaction.cleared),
+      source: 'actual-budget',
+      untrusted: true,
     }))
   }
 
   async close() {
-    if (!this.api || !this.initialized) return
+    if (this.closed) return
+    this.closing = true
+
+    const initialization = this.initializing
+    if (initialization) {
+      try {
+        await initialization
+      } catch {
+        // Uma falha de inicialização já foi reportada ao chamador original.
+      }
+    }
+
+    if (this.closed) return
+    if (!this.api || !this.initialized) {
+      this.closed = true
+      return
+    }
+
     const api = this.api
     this.api = null
     this.initialized = false
+    this.closed = true
     try {
       await api.shutdown()
     } catch {

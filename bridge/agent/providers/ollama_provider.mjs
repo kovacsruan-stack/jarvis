@@ -4,19 +4,73 @@
 import { LLMProvider } from './llm_provider.mjs';
 import { assertFreeOnly, FREE_MODELS, DEFAULT_FREE_MODELS } from '../model_registry.mjs';
 
+function normalizeLocalBaseUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new TypeError('OLLAMA_BASE_URL inválida.');
+  }
+
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLoopback = hostname === 'localhost' || hostname === '::1' ||
+    (/^127(?:\.\d{1,3}){3}$/.test(hostname) &&
+      hostname.split('.').every((part) => Number(part) <= 255));
+
+  if (!['http:', 'https:'].includes(url.protocol) || !isLoopback) {
+    throw new TypeError('OllamaProvider aceita apenas endpoints locais de loopback.');
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new TypeError('OLLAMA_BASE_URL não pode conter credenciais, query ou fragmento.');
+  }
+
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.toString().replace(/\/+$/, '');
+}
+
 export class OllamaProvider extends LLMProvider {
   /**
    * @param {Object} [options]
    * @param {string} [options.baseUrl]
    * @param {string} [options.defaultModel]
    */
-  constructor({ baseUrl = 'http://127.0.0.1:11434', defaultModel = DEFAULT_FREE_MODELS.ollama } = {}) {
+  constructor({
+    baseUrl = process.env.JARVIS_OLLAMA_BASE_URL || 'http://127.0.0.1:11434',
+    defaultModel = DEFAULT_FREE_MODELS.ollama,
+    contextSize = Number(process.env.JARVIS_OLLAMA_NUM_CTX || 4096),
+    keepAlive = process.env.JARVIS_OLLAMA_KEEP_ALIVE || '5m',
+    fetchImpl = globalThis.fetch,
+  } = {}) {
     super({
       name: 'ollama',
       defaultModel,
       supportedModels: FREE_MODELS.ollama
     });
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
+
+    if (!Number.isInteger(contextSize) || contextSize < 2048 || contextSize > 8192) {
+      throw new RangeError('JARVIS_OLLAMA_NUM_CTX deve ser um inteiro entre 2048 e 8192.');
+    }
+    const keepAliveMatch = typeof keepAlive === 'string'
+      ? keepAlive.match(/^([1-9]\d*)([smh])$/)
+      : null;
+    const keepAliveSeconds = keepAliveMatch
+      ? Number(keepAliveMatch[1]) * ({ s: 1, m: 60, h: 3600 }[keepAliveMatch[2]])
+      : 0;
+    if (
+      keepAlive !== '0' &&
+      (!keepAliveMatch || !Number.isSafeInteger(keepAliveSeconds) ||
+        keepAliveSeconds < 1 || keepAliveSeconds > 3600)
+    ) {
+      throw new RangeError('JARVIS_OLLAMA_KEEP_ALIVE deve ser 0 ou duração entre 1s e 1h.');
+    }
+    if (typeof fetchImpl !== 'function') {
+      throw new TypeError('fetchImpl precisa ser uma função.');
+    }
+
+    this.baseUrl = normalizeLocalBaseUrl(baseUrl);
+    this.contextSize = contextSize;
+    this.keepAlive = keepAlive;
+    this.fetch = fetchImpl;
     // Local models may need longer to produce tool-call arguments than text.
     this.firstChunkTimeoutMs = 45000;
   }
@@ -26,8 +80,9 @@ export class OllamaProvider extends LLMProvider {
    */
   async isAvailable() {
     try {
-      const res = await fetch(`${this.baseUrl}/api/tags`, {
+      const res = await this.fetch(`${this.baseUrl}/api/tags`, {
         method: 'GET',
+        redirect: 'error',
         signal: AbortSignal.timeout(2000)
       });
       return res.ok;
@@ -123,8 +178,10 @@ export class OllamaProvider extends LLMProvider {
       messages: this._formatMessages(messages, systemPrompt),
       stream: true,
       ...(selectedModel.startsWith('qwen3:') ? { think: false } : {}),
+      keep_alive: this.keepAlive,
       options: {
-        temperature: 0.3
+        temperature: 0.3,
+        num_ctx: this.contextSize,
       }
     };
 
@@ -135,8 +192,9 @@ export class OllamaProvider extends LLMProvider {
 
     let response;
     try {
-      response = await fetch(`${this.baseUrl}/api/chat`, {
+      response = await this.fetch(`${this.baseUrl}/api/chat`, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal

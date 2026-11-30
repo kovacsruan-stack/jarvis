@@ -51,6 +51,6 @@ test('Promptfoo provider bounds request and response sizes', async () => {
     error: 'O caso de teste excedeu o tamanho permitido.',
   })
   assert.deepEqual(await provider.callApi('teste'), {
-    error: 'A resposta do Ollama excedeu o limite permitido.',
+    error: 'Falha ao consultar Ollama local: A resposta do Ollama local excedeu o limite permitido.',
   })
 })
