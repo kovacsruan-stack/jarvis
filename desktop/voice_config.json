@@ -1,0 +1,29 @@
+{
+  "engine": {
+    "wake_detector": "vosk",
+    "wake_word": "jarvis",
+    "whisper_model_path": "C:/ProgramData/SentinelX/workspace/jarvis/models/faster-whisper-small",
+    "vosk_model_path": "C:/ProgramData/SentinelX/workspace/jarvis/models/vosk-model-small-pt-0.3",
+    "compute_type": "int8",
+    "device": "cpu",
+    "cpu_threads": 4
+  },
+  "clap": {
+    "enabled": true,
+    "min_peak": 0.055,
+    "peak_over_floor": 7.0,
+    "quiet_before": 0.16,
+    "decay_to": 0.35,
+    "decay_ms": 130,
+    "cooldown_ms": 1200
+  },
+  "listening": {
+    "silence_timeout_ms": 800,
+    "max_utterance_sec": 12.0,
+    "vad_threshold": 0.28,
+    "sample_rate": 16000
+  },
+  "audio": {
+    "manual_device_index": null
+  }
+}

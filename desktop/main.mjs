@@ -13,6 +13,7 @@ const nodeExecutable = process.env.JARVIS_NODE_EXECUTABLE || (process.platform =
 let mainWindow = null;
 let tray = null;
 let hologramProcess = null;
+let voiceProcess = null;
 let quitting = false;
 const ownedProcesses = [];
 
@@ -150,7 +151,7 @@ function startHologramWorker() {
       ...process.env,
       PYTHONUTF8: '1',
       JARVIS_LEGACY_HOLOGRAM_FILE: process.env.JARVIS_LEGACY_HOLOGRAM_FILE
-        || 'C:\\ProgramData\\SentinelX\\workspace\\jarvis\\src\\jarvis\\hologram.py',
+        || 'D:\\GitHub\\jarvis-main\\jarvis-main\\desktop\\hologram.py',
     },
   });
 
@@ -174,18 +175,156 @@ function startHologramWorker() {
   });
 }
 
+const isOpenPanelCommand = (value) =>
+  /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:que\s+)?(?:(?:abra|abrir|abre|mostre|mostrar|mostra|exiba|exibir|exibe|acesse|acessar|ver|veja|visualizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/i.test(
+    String(value || '').trim(),
+  );
+
+const isClosePanelCommand = (value) =>
+  /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:(?:feche|fecha|fechar|oculte|ocultar|esconda|esconder|minimize|minimizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/i.test(
+    String(value || '').trim(),
+  );
+
+function sendVoice(payload) {
+  if (!voiceProcess || voiceProcess.killed || !voiceProcess.stdin.writable) return;
+  try {
+    voiceProcess.stdin.write(JSON.stringify(payload) + '\n');
+  } catch (error) {
+    console.warn('[jarvis-desktop] Não foi possível enviar comando para o voice worker:', error.message);
+  }
+}
+
+function handleVoiceEvent(ev) {
+  if (!ev || !ev.event) return;
+
+  // Notifica o renderer via IPC
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('jarvis:voice:event', ev);
+  }
+
+  const isPanelVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+
+  if (ev.event === 'clap_detected') {
+    if (!isPanelVisible) {
+      sendHologram({
+        action: 'state',
+        state: 'listening',
+        message: 'Palmas detectadas! Ouvindo...',
+      });
+    }
+  } else if (ev.event === 'wake_detected') {
+    if (!isPanelVisible) {
+      sendHologram({
+        action: 'state',
+        state: 'listening',
+        message: 'Ouvindo...',
+      });
+    }
+  } else if (ev.event === 'speech_start') {
+    if (!isPanelVisible) {
+      sendHologram({
+        action: 'state',
+        state: 'listening',
+        message: 'Captando voz...',
+      });
+    }
+  } else if (ev.event === 'transcription') {
+    const text = String(ev.text || '').trim();
+    if (!text) return;
+
+    if (isOpenPanelCommand(text)) {
+      showPanel();
+    } else if (isClosePanelCommand(text)) {
+      hidePanel();
+      sendHologram({
+        action: 'state',
+        state: 'speaking',
+        message: 'Painel fechado. Responderei pelo holograma.',
+      });
+    } else {
+      if (!isPanelVisible) {
+        sendHologram({
+          action: 'state',
+          state: 'processing',
+          message: text.slice(0, 120),
+        });
+      }
+    }
+  }
+}
+
+function startVoiceWorker() {
+  const python = process.env.JARVIS_VOICE_PYTHON
+    || process.env.JARVIS_HOLOGRAM_PYTHON
+    || 'C:\\ProgramData\\SentinelX\\workspace\\jarvis\\.venv\\Scripts\\python.exe';
+  const worker = path.join(projectRoot, 'desktop', 'voice_worker.py');
+
+  voiceProcess = spawn(python, ['-u', worker], {
+    cwd: projectRoot,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'inherit'],
+    env: {
+      ...process.env,
+      PYTHONUTF8: '1',
+    },
+  });
+
+  voiceProcess.stdout.setEncoding('utf8');
+  let buffer = '';
+
+  voiceProcess.stdout.on('data', (chunk) => {
+    buffer += chunk;
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop();
+
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      try {
+        const event = JSON.parse(line.trim());
+        handleVoiceEvent(event);
+      } catch (err) {
+        console.warn('[jarvis-desktop] Mensagem não-JSON do voice worker:', line);
+      }
+    }
+  });
+
+  voiceProcess.once('error', (error) => {
+    console.error('[jarvis-desktop] Erro no voice worker:', error.message);
+    voiceProcess = null;
+  });
+
+  voiceProcess.once('exit', (code) => {
+    console.log('[jarvis-desktop] Voice worker encerrou com código:', code);
+    voiceProcess = null;
+    if (!quitting) {
+      setTimeout(() => {
+        if (!quitting && !voiceProcess) startVoiceWorker();
+      }, 2000);
+    }
+  });
+}
+
+function notifyPanelVisibility() {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('jarvis:panel:visibility', mainWindow.isVisible());
+  }
+}
+
 function showPanel() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   sendHologram({ action: 'hide' });
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  notifyPanelVisibility();
 }
 
 function hidePanel() {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+    notifyPanelVisibility();
+  }
 }
-
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(projectRoot, 'desktop', 'jarvis-tray.png'));
   tray = new Tray(icon);
@@ -239,9 +378,14 @@ function createMainWindow(url) {
     if (!quitting) {
       event.preventDefault();
       mainWindow.hide();
+      notifyPanelVisibility();
     }
   });
 
+  mainWindow.on('minimize', notifyPanelVisibility);
+  mainWindow.on('show', notifyPanelVisibility);
+  mainWindow.on('hide', notifyPanelVisibility);
+  mainWindow.webContents.on('did-finish-load', notifyPanelVisibility);
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -254,6 +398,7 @@ function createMainWindow(url) {
 }
 
 function registerIpc() {
+  ipcMain.handle('jarvis:panel:visibility', () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()));
   ipcMain.on('jarvis:panel:show', showPanel);
   ipcMain.on('jarvis:panel:hide', hidePanel);
   ipcMain.on('jarvis:hologram:hide', () => sendHologram({ action: 'hide' }));
@@ -268,13 +413,29 @@ function registerIpc() {
       message: String(payload.message || '').slice(0, 160),
     });
   });
+
+  ipcMain.on('jarvis:voice:send', (_event, payload) => {
+    if (payload && typeof payload === 'object') {
+      sendVoice(payload);
+    }
+  });
+
+  ipcMain.handle('jarvis:voice:status', () => ({
+    active: Boolean(voiceProcess && !voiceProcess.killed),
+  }));
 }
 
 function stopOwnedProcesses() {
   sendHologram({ action: 'stop' });
+  sendVoice({ action: 'stop' });
+
   if (hologramProcess && !hologramProcess.killed) {
     hologramProcess.stdin.end();
     hologramProcess.kill();
+  }
+  if (voiceProcess && !voiceProcess.killed) {
+    voiceProcess.stdin.end();
+    voiceProcess.kill();
   }
   for (const child of ownedProcesses) {
     if (!child.killed) child.kill();
@@ -308,6 +469,7 @@ if (!gotLock) {
       await ensureBridge(frontendPort);
 
       startHologramWorker();
+      startVoiceWorker();
       createMainWindow(frontend?.url ?? 'http://localhost:' + defaultPort);
       createTray();
     } catch (error) {

@@ -82,6 +82,10 @@ const isOpenPanelCommand = (value: string) =>
   /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:que\s+)?(?:(?:abra|abrir|abre|mostre|mostrar|mostra|exiba|exibir|exibe|acesse|acessar|ver|veja|visualizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/.test(
     normalizePanelCommand(value),
   )
+const isClosePanelCommand = (value: string) =>
+  /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:(?:feche|fecha|fechar|oculte|ocultar|esconda|esconder|minimize|minimizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/.test(
+    normalizePanelCommand(value),
+  )
 export default function App() {
   const store = useStore
   const phase = useStore((s) => s.phase)
@@ -99,9 +103,10 @@ export default function App() {
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const voicePoll = useRef<ReturnType<typeof setInterval> | null>(null)
   const hologramHideTimer = useRef<number | null>(null)
+  const panelVisible = useRef(false)
 
   const setHologram = (state: string, message = '') => {
-    if (!window.jarvisDesktop?.isDesktop) return
+    if (!window.jarvisDesktop?.isDesktop || panelVisible.current) return
     if (hologramHideTimer.current !== null) {
       window.clearTimeout(hologramHideTimer.current)
       hologramHideTimer.current = null
@@ -128,6 +133,7 @@ export default function App() {
 
   const openDesktopPanel = () => {
     hideHologram()
+    panelVisible.current = true
     store.getState().setPhase('waking')
     window.jarvisDesktop?.showPanel()
     const opening = createSpeaker()
@@ -139,6 +145,19 @@ export default function App() {
     })
   }
 
+  const closeDesktopPanel = () => {
+    panelVisible.current = false
+    window.jarvisDesktop?.hidePanel()
+    setHologram('speaking', 'Painel fechado')
+    const closing = createSpeaker()
+    speaker.current = closing
+    closing.say('Painel fechado. Continuarei pelo holograma.')
+    void closing.end().finally(() => {
+      if (speaker.current === closing) speaker.current = null
+      hideHologramAfter(1600)
+      listen(FOLLOW_UP_MS)
+    })
+  }
   // -- helpers --------------------------------------------------------------
 
   const clearIdle = () => {
@@ -304,13 +323,17 @@ export default function App() {
     store.getState().setError(null)
     sfx.play('wake')
 
+    if (window.jarvisDesktop?.isDesktop && isClosePanelCommand(trailing)) {
+      closeDesktopPanel()
+      return
+    }
+
     if (window.jarvisDesktop?.isDesktop && isOpenPanelCommand(trailing)) {
       openDesktopPanel()
       return
     }
 
-    if (window.jarvisDesktop?.isDesktop) {
-      window.jarvisDesktop.hidePanel()
+    if (window.jarvisDesktop?.isDesktop && !panelVisible.current) {
       setHologram('listening', trailing ? 'Preparando solicitação' : 'Aguardando comando')
     }
 
@@ -374,6 +397,11 @@ export default function App() {
     const said = text.replace(LEADING_NAME, '').trim()
     if (!said) {
       listen(AWAIT_SPEECH_MS)
+      return
+    }
+
+    if (window.jarvisDesktop?.isDesktop && isClosePanelCommand(said)) {
+      closeDesktopPanel()
       return
     }
 
@@ -609,15 +637,66 @@ export default function App() {
     store.getState().setPhase('dormant')
   }
 
-  // Desktop mode keeps the renderer hidden in the tray while the wake-word
-  // listener remains active. Only an explicit voice command reveals the panel.
+  // Keep the renderer informed when the native panel is shown/hidden by voice,
+  // the tray menu, or the window's close button.
   useEffect(() => {
-    if (!window.jarvisDesktop?.isDesktop) return
-    const timer = window.setTimeout(() => void powerOn(), 450)
-    return () => window.clearTimeout(timer)
-    // powerOn is a mount-time bootstrap; refs and store actions are stable.
+    const desktop = window.jarvisDesktop
+    if (!desktop?.isDesktop) return
+    let mounted = true
+
+    void desktop.getPanelVisibility().then((visible) => {
+      if (!mounted) return
+      panelVisible.current = visible
+      if (visible) desktop.hideHologram()
+    }).catch((err: Error) => {
+      console.warn('[jarvis] Não foi possível consultar a visibilidade do painel:', err.message)
+    })
+
+    const unsubscribe = desktop.onPanelVisibility((visible) => {
+      panelVisible.current = visible
+      if (visible) desktop.hideHologram()
+    })
+
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [])
+  // -- desktop voice events -------------------------------------------------
+  useEffect(() => {
+    const desktop = window.jarvisDesktop
+    if (!desktop?.isDesktop || !desktop.onVoiceEvent) return
+
+    const unsubscribe = desktop.onVoiceEvent((ev) => {
+      if (ev.event === 'clap_detected') {
+        sfx.play('wake')
+        if (store.getState().phase === 'offline') {
+          void powerOn()
+        } else {
+          setHologram('listening', 'Palmas detectadas! Ouvindo...')
+          listen(FOLLOW_UP_MS)
+        }
+      } else if (ev.event === 'wake_detected') {
+        onWake(String(ev.trailing || ''))
+      } else if (ev.event === 'transcription') {
+        const text = String(ev.text || '').trim()
+        if (!text) return
+        if (isClosePanelCommand(text)) {
+          closeDesktopPanel()
+        } else if (isOpenPanelCommand(text)) {
+          openDesktopPanel()
+        } else {
+          void respond(text)
+        }
+      }
+    })
+
+    return () => {
+      unsubscribe()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
   // -- clap to start --------------------------------------------------------
 
   /**
@@ -633,7 +712,8 @@ export default function App() {
    * about a feature nobody asked for would be worse than quietly doing without.
    */
   useEffect(() => {
-    if (window.jarvisDesktop?.isDesktop || phase !== 'offline') return
+    if (window.jarvisDesktop?.isDesktop) return
+    if (phase !== 'offline') return
     let live: { stop: () => void } | null = null
     let gone = false
     void listenForClap(() => {

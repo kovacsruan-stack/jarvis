@@ -6,8 +6,12 @@ declare global {
       readonly isDesktop: true;
       showPanel(): void;
       hidePanel(): void;
+      getPanelVisibility(): Promise<boolean>;
+      onPanelVisibility(callback: (visible: boolean) => void): () => void;
       setHologram(state: string, message?: string): void;
       hideHologram(): void;
+      sendVoiceCommand(command: Record<string, unknown>): void;
+      onVoiceEvent(callback: (event: { event: string; [key: string]: unknown }) => void): () => void;
     };
   }
 }

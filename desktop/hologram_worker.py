@@ -17,7 +17,7 @@ def load_controller():
     legacy_file = Path(
         os.environ.get(
             "JARVIS_LEGACY_HOLOGRAM_FILE",
-            r"C:\ProgramData\SentinelX\workspace\jarvis\src\jarvis\hologram.py",
+            r"D:\GitHub\jarvis-main\jarvis-main\desktop\hologram.py",
         )
     ).resolve()
 

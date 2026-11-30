@@ -1,0 +1,101 @@
+# desktop/voice_config.py
+"""Configurações centralizadas para o motor de voz local do JARVIS Desktop."""
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+LOGGER = logging.getLogger(__name__)
+
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent / "voice_config.json"
+
+# Locais conhecidos para os modelos Faster-Whisper e Vosk
+CANDIDATE_WHISPER_PATHS = [
+    Path(__file__).resolve().parents[1] / "models" / "faster-whisper-small",
+    Path("C:/ProgramData/SentinelX/workspace/jarvis/models/faster-whisper-small"),
+    Path(__file__).resolve().parents[1] / "models" / "hf-cache" / "models--Systran--faster-whisper-base" / "snapshots" / "ebe41f70d5b6dfa91632731d102e3bf4a92c0d87",
+]
+
+CANDIDATE_VOSK_PATHS = [
+    Path(__file__).resolve().parents[1] / "models" / "vosk-model-small-pt-0.3",
+    Path("C:/ProgramData/SentinelX/workspace/jarvis/models/vosk-model-small-pt-0.3"),
+]
+
+
+def find_whisper_model() -> str | None:
+    """Retorna o caminho do primeiro modelo Faster-Whisper disponível."""
+    for p in CANDIDATE_WHISPER_PATHS:
+        if p.is_dir() and (p / "model.bin").is_file():
+            return str(p)
+    return None
+
+
+def find_vosk_model() -> str | None:
+    """Retorna o caminho do modelo Vosk PT-BR disponível."""
+    for p in CANDIDATE_VOSK_PATHS:
+        if p.is_dir() and (p / "final.mdl").is_file():
+            return str(p)
+    return None
+
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "engine": {
+        "wake_detector": "vosk",  # "vosk", "openwakeword", "energy_fallback"
+        "wake_word": "jarvis",
+        "whisper_model_path": find_whisper_model() or "models/faster-whisper-small",
+        "vosk_model_path": find_vosk_model() or "models/vosk-model-small-pt-0.3",
+        "compute_type": "int8",
+        "device": "cpu",
+        "cpu_threads": 4,
+    },
+    "clap": {
+        "enabled": True,
+        "min_peak": 0.055,
+        "peak_over_floor": 7.0,
+        "quiet_before": 0.16,
+        "decay_to": 0.35,
+        "decay_ms": 130,
+        "cooldown_ms": 1200,
+    },
+    "listening": {
+        "silence_timeout_ms": 800,
+        "max_utterance_sec": 12.0,
+        "vad_threshold": 0.28,
+        "sample_rate": 16000,
+    },
+    "audio": {
+        "manual_device_index": None,
+    },
+}
+
+
+def load_voice_config(path: Path | str | None = None) -> dict[str, Any]:
+    """Carrega as configurações de voz ou gera as padrões."""
+    cfg_path = Path(path) if path else DEFAULT_CONFIG_PATH
+    if cfg_path.is_file():
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                config = DEFAULT_CONFIG.copy()
+                for k, v in loaded.items():
+                    if isinstance(v, dict) and k in config and isinstance(config[k], dict):
+                        config[k].update(v)
+                    else:
+                        config[k] = v
+                return config
+        except Exception as e:
+            LOGGER.warning("Erro ao ler %s, usando configuração padrão: %s", cfg_path, e)
+
+    return DEFAULT_CONFIG.copy()
+
+
+def save_voice_config(config: dict[str, Any], path: Path | str | None = None) -> None:
+    """Salva a configuração atual de voz em disco."""
+    cfg_path = Path(path) if path else DEFAULT_CONFIG_PATH
+    try:
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=2, ensure_ascii=False)
+    except Exception as e:
+        LOGGER.warning("Não foi possível salvar %s: %s", cfg_path, e)
