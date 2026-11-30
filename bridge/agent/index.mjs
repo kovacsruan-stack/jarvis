@@ -16,8 +16,10 @@ import { financialToolDefinition } from './financial_calculator.mjs';
 import { basicCalculatorToolDefinition } from './basic_calculator.mjs';
 import { openAppToolDefinition } from './app_launcher.mjs';
 import { createAssistantTools } from './assistant_tools.mjs';
-import { HardwareResourceManager, ModelLifecycleManager } from './hardware_optimizer.mjs';
+import { PracticalTools, createPracticalToolDefinitions } from './practical_tools.mjs';
+import { HardwareResourceManager, ModelLifecycleManager, ResponseCache, TaskQueue } from './hardware_optimizer.mjs';
 import { JarvisAgentCoordinator, SPECIALIZED_AGENT_TYPES } from './specialized_agents.mjs';
+import { CognitiveLayer } from './cognitive/index.mjs';
 
 let sharedRouter = null;
 
@@ -62,6 +64,9 @@ export function createAgentRunner({ mcpServers = {}, allowWrites = false } = {})
   for (const assistantTool of createAssistantTools()) {
     toolRegistry.registerTool(assistantTool.name, assistantTool);
   }
+  for (const practicalTool of createPracticalToolDefinitions()) {
+    toolRegistry.registerTool(practicalTool.name, practicalTool);
+  }
 
   return new AgentRunner({
     router,
@@ -83,8 +88,13 @@ export {
   financialToolDefinition,
   basicCalculatorToolDefinition,
   createAssistantTools,
+  PracticalTools,
+  createPracticalToolDefinitions,
   HardwareResourceManager,
   ModelLifecycleManager,
+  ResponseCache,
+  TaskQueue,
   JarvisAgentCoordinator,
-  SPECIALIZED_AGENT_TYPES
+  SPECIALIZED_AGENT_TYPES,
+  CognitiveLayer
 };

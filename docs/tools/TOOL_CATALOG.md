@@ -1,8 +1,8 @@
-# JARVIS Desktop 2.0 — Catálogo Oficial de Ferramentas
+# JARVIS Desktop 3.0 — Catálogo Oficial de Ferramentas
 
 **Data:** 30 de Novembro de 2026  
-**Status:** Consolidado e Auditado  
-**Total de Ferramentas Ativas no Núcleo e Bridge:** 33 ferramentas
+**Status:** Consolidado, Expandido e Auditado  
+**Total de Ferramentas Ativas no Núcleo e Bridge:** 40 ferramentas
 
 ---
 
@@ -50,3 +50,18 @@
 | `get_local_ai_runtime` | `assistant_tools.mjs` | Modelos instalados e carregados no Ollama, uso de VRAM | R0 |
 | `display` | `displayServer` | Projeta dados e cartões visuais no holograma 3D HUD | R0 |
 | `blade` | `displayServer` | Abre lâminas laterais estruturadas de informação | R0 |
+
+---
+
+## 3. Novas Ferramentas Práticas (`practical_tools.mjs` - 7 Ferramentas)
+
+| Ferramenta | Módulo | Descrição | Risco |
+|---|---|---|---|
+| `search_document` | `practical_tools.mjs` | Busca textual delimitada dentro de documentos/código do workspace | R0 |
+| `analyze_project_code` | `practical_tools.mjs` | Contagem de arquivos por extensão, diretórios e maiores arquivos | R0 |
+| `manage_tasks` | `practical_tools.mjs` | Gestão de tarefas e lembretes (add, list, complete, delete) por workspace | R1 |
+| `compare_texts` | `practical_tools.mjs` | Diff determinístico entre dois textos com índice de similaridade | R0 |
+| `network_diagnostic` | `practical_tools.mjs` | Teste seguro de latência de porta e conectividade sem shell | R0 |
+| `get_activity_report` | `practical_tools.mjs` | Relatório consolidado de métricas da sessão ativa | R0 |
+| `export_report` | `practical_tools.mjs` | Gravação segura de relatórios formatados em Markdown no workspace | R1 |
+

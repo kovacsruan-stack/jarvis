@@ -49,7 +49,7 @@ class InvalidWorkspaceError(ValueError):
 
 
 class MemoryManager:
-    CURRENT_SCHEMA_VERSION = 6
+    CURRENT_SCHEMA_VERSION = 7
 
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or DEFAULT_DB_PATH
@@ -415,6 +415,33 @@ class MemoryManager:
                 conn.commit()
                 LOGGER.info("Migração v6 aplicada: prioridade explícita de memórias.")
 
+            # Migração v7: resumos progressivos de conversas e otimização cognitiva.
+            if current_version < 7:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS conversation_summaries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        session_id TEXT NOT NULL,
+                        workspace TEXT NOT NULL DEFAULT 'personal',
+                        summary TEXT NOT NULL,
+                        turns_covered INTEGER NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        UNIQUE(workspace, session_id)
+                    )
+                    """
+                )
+                cur.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_conversation_summaries_ws_session "
+                    "ON conversation_summaries(workspace, session_id)"
+                )
+                cur.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (7, ?)",
+                    (datetime.datetime.now().isoformat(),),
+                )
+                conn.commit()
+                LOGGER.info("Migração v7 aplicada: tabela de resumos progressivos de conversas.")
+
             # Verifica disponibilidade do FTS5
             try:
                 cur.execute("SELECT 1 FROM memories_fts LIMIT 1")
@@ -530,6 +557,201 @@ class MemoryManager:
             )
             row = cur.fetchone()
             return str(row["value"]) if row else None
+
+    def detect_contradiction(
+        self,
+        key: str,
+        new_value: str,
+        workspace: str | None = "personal",
+    ) -> dict[str, Any]:
+        """Verifica se o novo valor contradiz diretamente uma memória persistente existente."""
+        clean_key = key.strip().lower()
+        clean_new = new_value.strip().lower()
+        ws = self.normalize_workspace(workspace)
+        existing = self.recall(clean_key, workspace=ws)
+
+        if not existing:
+            return {
+                "has_contradiction": False,
+                "existing_value": None,
+                "reason": "no_prior_memory",
+            }
+
+        existing_clean = existing.strip().lower()
+        if existing_clean == clean_new:
+            return {
+                "has_contradiction": False,
+                "existing_value": existing,
+                "reason": "identical_value",
+            }
+
+        # Detecção de negações e contradições polares
+        negations = ("não ", "nao ", "nunca ", "jamais ")
+        is_new_negation = any(clean_new.startswith(neg) or f" {neg}" in clean_new for neg in negations)
+        is_existing_negation = any(existing_clean.startswith(neg) or f" {neg}" in existing_clean for neg in negations)
+
+        if is_new_negation != is_existing_negation:
+            # Uma afirma e a outra nega
+            return {
+                "has_contradiction": True,
+                "existing_value": existing,
+                "reason": f"polar_negation_conflict: '{existing}' vs '{new_value}'",
+            }
+
+        # Contradições booleanas diretas
+        bool_pairs = {("sim", "não"), ("sim", "nao"), ("true", "false"), ("ativo", "inativo"), ("habilitado", "desabilitado")}
+        for pos, neg in bool_pairs:
+            if (existing_clean == pos and clean_new == neg) or (existing_clean == neg and clean_new == pos):
+                return {
+                    "has_contradiction": True,
+                    "existing_value": existing,
+                    "reason": f"boolean_polarity_conflict: '{existing}' vs '{new_value}'",
+                }
+
+        return {
+            "has_contradiction": False,
+            "existing_value": existing,
+            "reason": "values_differ_without_direct_contradiction",
+        }
+
+    def remember_with_deduplication(
+        self,
+        key: str,
+        value: str,
+        category: str = "fact",
+        workspace: str = "personal",
+        is_permanent: bool = True,
+        is_explicit: bool = True,
+        expires_days: int | None = None,
+        importance: int = 5,
+        allow_overwrite: bool = True,
+    ) -> dict[str, Any]:
+        """Salva memória com checagem de duplicatas e proteção contra contradições."""
+        ws = self.normalize_workspace(workspace)
+        contradiction = self.detect_contradiction(key, value, workspace=ws)
+
+        if contradiction["has_contradiction"] and not allow_overwrite:
+            LOGGER.warning("Contradição detectada ao tentar memorizar [%s]: %s", key, contradiction["reason"])
+            return {
+                "success": False,
+                "action": "rejected_contradiction",
+                "contradiction": contradiction,
+            }
+
+        existing = contradiction.get("existing_value")
+        if existing and existing.strip().lower() == value.strip().lower():
+            # Mesma informação, apenas atualiza timestamp e importância
+            now = datetime.datetime.now().isoformat()
+            with self._get_connection() as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    UPDATE memories
+                    SET updated_at = ?,
+                        importance = MAX(importance, ?)
+                    WHERE key = ? AND workspace = ?
+                    """,
+                    (now, importance, key.strip().lower(), ws),
+                )
+                conn.commit()
+            return {
+                "success": True,
+                "action": "deduplicated_refresh",
+                "key": key.strip().lower(),
+                "importance": importance,
+            }
+
+        saved = self.remember(
+            key=key,
+            value=value,
+            category=category,
+            workspace=ws,
+            is_permanent=is_permanent,
+            is_explicit=is_explicit,
+            expires_days=expires_days,
+            importance=importance,
+        )
+        return {
+            "success": saved,
+            "action": "saved" if saved else "failed_sensitive_or_validation",
+            "key": key.strip().lower(),
+            "contradiction_resolved": contradiction["has_contradiction"],
+        }
+
+    def prune_expired_memories(self) -> int:
+        """Remove memórias temporárias expiradas em todos os workspaces."""
+        now = datetime.datetime.now().isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                DELETE FROM memories
+                WHERE is_permanent = 0
+                  AND expires_at IS NOT NULL
+                  AND expires_at <= ?
+                """,
+                (now,),
+            )
+            deleted_count = cur.rowcount
+            conn.commit()
+            if deleted_count > 0:
+                LOGGER.info("Prune de memórias expiradas removeu %d registros.", deleted_count)
+            return deleted_count
+
+    def save_conversation_summary(
+        self,
+        session_id: str,
+        summary: str,
+        turns_covered: int = 0,
+        workspace: str = "personal",
+    ) -> bool:
+        """Salva ou atualiza o resumo progressivo de uma sessão conversacional."""
+        ws = self.normalize_workspace(workspace)
+        clean_session = session_id.strip()
+        clean_sum = summary.strip()
+
+        if not clean_session or not clean_sum:
+            return False
+
+        now = datetime.datetime.now().isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO conversation_summaries (
+                    session_id, workspace, summary, turns_covered, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(workspace, session_id) DO UPDATE SET
+                    summary = excluded.summary,
+                    turns_covered = excluded.turns_covered,
+                    updated_at = excluded.updated_at
+                """,
+                (clean_session, ws, clean_sum, turns_covered, now, now),
+            )
+            conn.commit()
+            LOGGER.info("Resumo da sessão %s atualizado no workspace %s.", clean_session, ws)
+            return True
+
+    def get_conversation_summary(
+        self,
+        session_id: str,
+        workspace: str = "personal",
+    ) -> str | None:
+        """Recupera o resumo progressivo de uma sessão de conversa."""
+        ws = self.normalize_workspace(workspace)
+        clean_session = session_id.strip()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT summary FROM conversation_summaries
+                WHERE session_id = ? AND workspace = ?
+                """,
+                (clean_session, ws),
+            )
+            row = cur.fetchone()
+            return str(row["summary"]) if row else None
 
     def search_memories(
         self,

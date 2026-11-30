@@ -94,13 +94,13 @@ def test_schema_v3_migrates_to_workspace_composite_memory_keys(tmp_path: Path) -
         )
 
     manager = MemoryManager(db_path=db_file)
-    assert manager.CURRENT_SCHEMA_VERSION == 6
+    assert manager.CURRENT_SCHEMA_VERSION == 7
     assert manager.recall("legacy_fact") == "preserved"
     assert manager.remember("legacy_fact", "business copy", workspace="studio_rk")
     assert manager.recall("legacy_fact") == "preserved"
     assert manager.recall("legacy_fact", workspace="studio_rk") == "business copy"
     with sqlite3.connect(db_file) as conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 6
+        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 7
         assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         assert conn.execute("SELECT confirmation_token FROM plan_tasks").fetchone()[0] is None
         event_payload = conn.execute("SELECT payload_json FROM plan_execution_events").fetchone()[0]

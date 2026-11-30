@@ -9,14 +9,14 @@ from jarvis.memory.database import MemoryManager, VALID_WORKSPACES
 
 def test_new_database_migrates_to_schema_v6_and_importance_column(tmp_path: Path) -> None:
     manager = MemoryManager(db_path=tmp_path / "memory.db")
-    assert manager.CURRENT_SCHEMA_VERSION == 6
+    assert manager.CURRENT_SCHEMA_VERSION == 7
 
     with manager._get_connection() as connection:
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(memories)")}
         version = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
 
     assert "importance" in columns
-    assert version == 6
+    assert version == 7
 
 
 def test_memory_importance_defaults_to_five_and_can_be_marked_important(tmp_path: Path) -> None:

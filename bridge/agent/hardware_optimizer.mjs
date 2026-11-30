@@ -76,12 +76,14 @@ export class HardwareResourceManager {
     cpuProbe = getCpuUsagePercent,
     ollamaProbe = getLocalAiRuntime,
     memoryProbe = () => ({ totalBytes: os.totalmem(), freeBytes: os.freemem() }),
+    pagefileProbe = null,
   } = {}) {
     this.cwd = cwd
     this.gpuProbe = gpuProbe
     this.cpuProbe = cpuProbe
     this.ollamaProbe = ollamaProbe
     this.memoryProbe = memoryProbe
+    this.pagefileProbe = pagefileProbe
     this.metricsHistory = []
   }
 
@@ -128,11 +130,21 @@ export class HardwareResourceManager {
       vramUsedPercent,
     })
 
+    let virtualMemory = null
+    if (this.pagefileProbe) {
+      try {
+        virtualMemory = await this.pagefileProbe()
+      } catch {
+        virtualMemory = null
+      }
+    }
+
     const snapshot = {
       timestamp: new Date().toISOString(),
       pressure,
       recommendedContextSize: recommendContextSize(pressure),
       recommendedKeepAlive: recommendKeepAlive(pressure),
+      virtualMemory,
       cpu: {
         model: os.cpus()[0]?.model || HARDWARE_PROFILE.cpuModel,
         logicalCores: os.cpus().length,
@@ -290,3 +302,160 @@ export class ModelLifecycleManager {
     }
   }
 }
+
+/**
+ * Cache LRU em memória para respostas determinísticas (cálculos, conversões, datas)
+ * Elimina consumo de CPU/GPU para perguntas repetidas ou puramente computacionais.
+ */
+export class ResponseCache {
+  constructor({ maxEntries = 128, defaultTtlMs = 1000 * 60 * 30 } = {}) {
+    this.maxEntries = maxEntries
+    this.defaultTtlMs = defaultTtlMs
+    this.cache = new Map()
+    this.hits = 0
+    this.misses = 0
+  }
+
+  _normalizeKey(key) {
+    return String(key || '').trim().toLowerCase()
+  }
+
+  get(key) {
+    const normKey = this._normalizeKey(key)
+    if (!this.cache.has(normKey)) {
+      this.misses += 1
+      return null
+    }
+
+    const entry = this.cache.get(normKey)
+    if (Date.now() > entry.expiresAt) {
+      this.cache.delete(normKey)
+      this.misses += 1
+      return null
+    }
+
+    // Move para o final (mais recentemente usado no Map)
+    this.cache.delete(normKey)
+    this.cache.set(normKey, entry)
+    this.hits += 1
+    return entry.value
+  }
+
+  set(key, value, ttlMs = this.defaultTtlMs) {
+    const normKey = this._normalizeKey(key)
+    if (!normKey || value === undefined) return false
+
+    if (this.cache.has(normKey)) {
+      this.cache.delete(normKey)
+    } else if (this.cache.size >= this.maxEntries) {
+      // Evict least recently used (primeiro item do Map)
+      const oldestKey = this.cache.keys().next().value
+      this.cache.delete(oldestKey)
+    }
+
+    this.cache.set(normKey, {
+      value,
+      expiresAt: Date.now() + ttlMs,
+      cachedAt: new Date().toISOString()
+    })
+    return true
+  }
+
+  has(key) {
+    const normKey = this._normalizeKey(key)
+    const entry = this.cache.get(normKey)
+    if (!entry) return false
+    if (Date.now() > entry.expiresAt) {
+      this.cache.delete(normKey)
+      return false
+    }
+    return true
+  }
+
+  clear() {
+    this.cache.clear()
+    this.hits = 0
+    this.misses = 0
+  }
+
+  getStats() {
+    return {
+      size: this.cache.size,
+      maxEntries: this.maxEntries,
+      hits: this.hits,
+      misses: this.misses,
+      hitRatio: (this.hits + this.misses) > 0 ? Number((this.hits / (this.hits + this.misses)).toFixed(3)) : 0
+    }
+  }
+}
+
+/**
+ * Fila de execução sequencial para inferências e tarefas pesadas de hardware
+ * Garante que a GTX 1650 de 4GB nunca execute múltiplas inferências concorrentes.
+ */
+export class TaskQueue {
+  constructor({ maxConcurrency = 1 } = {}) {
+    this.maxConcurrency = maxConcurrency
+    this.activeWorkers = 0
+    this.queue = []
+    this.totalProcessed = 0
+  }
+
+  /**
+   * Enfileira uma função assíncrona e retorna uma Promise com seu resultado
+   * @param {Function} taskFn - Função que retorna Promise
+   * @param {string} taskName - Identificador da tarefa
+   * @returns {Promise<any>}
+   */
+  enqueue(taskFn, taskName = 'anonymous_task') {
+    return new Promise((resolve, reject) => {
+      this.queue.push({
+        taskFn,
+        taskName,
+        enqueuedAt: Date.now(),
+        resolve,
+        reject,
+      })
+      this._processNext()
+    })
+  }
+
+  _processNext() {
+    if (this.activeWorkers >= this.maxConcurrency || this.queue.length === 0) {
+      return
+    }
+
+    this.activeWorkers += 1
+    const item = this.queue.shift()
+
+    Promise.resolve()
+      .then(() => item.taskFn())
+      .then(
+        (result) => {
+          this.totalProcessed += 1
+          this.activeWorkers -= 1
+          item.resolve(result)
+          this._processNext()
+        },
+        (error) => {
+          this.activeWorkers -= 1
+          item.reject(error)
+          this._processNext()
+        }
+      )
+  }
+
+  getQueueLength() {
+    return this.queue.length
+  }
+
+  getStats() {
+    return {
+      queueLength: this.queue.length,
+      activeWorkers: this.activeWorkers,
+      maxConcurrency: this.maxConcurrency,
+      totalProcessed: this.totalProcessed,
+    }
+  }
+}
+

@@ -1,0 +1,84 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { ResponseCache, TaskQueue, HardwareResourceManager } from '../bridge/agent/hardware_optimizer.mjs'
+
+test('ResponseCache: armazena, recupera e respeita eviction LRU', () => {
+  const cache = new ResponseCache({ maxEntries: 2, defaultTtlMs: 5000 })
+
+  cache.set('key1', 'valor1')
+  cache.set('key2', 'valor2')
+
+  assert.equal(cache.get('key1'), 'valor1')
+  assert.equal(cache.has('key2'), true)
+
+  // Inserir terceira chave deve descartar key2 (pois key1 foi acessada recentemente)
+  cache.set('key3', 'valor3')
+
+  assert.equal(cache.has('key1'), true)
+  assert.equal(cache.has('key3'), true)
+  assert.equal(cache.has('key2'), false) // key2 foi evictada
+
+  const stats = cache.getStats()
+  assert.equal(stats.size, 2)
+  assert.equal(stats.hits >= 1, true)
+})
+
+test('ResponseCache: expira itens com base no TTL', async () => {
+  const cache = new ResponseCache({ maxEntries: 10, defaultTtlMs: 40 })
+
+  cache.set('temp', 'vai expirar', 40)
+  assert.equal(cache.get('temp'), 'vai expirar')
+
+  await new Promise((r) => setTimeout(r, 60))
+
+  assert.equal(cache.get('temp'), null)
+  assert.equal(cache.has('temp'), false)
+})
+
+test('TaskQueue: executa tarefas sequencialmente respeitando maxConcurrency=1', async () => {
+  const queue = new TaskQueue({ maxConcurrency: 1 })
+  const executionOrder = []
+
+  const t1 = queue.enqueue(async () => {
+    await new Promise((r) => setTimeout(r, 40))
+    executionOrder.push('t1')
+    return 1
+  }, 'task1')
+
+  const t2 = queue.enqueue(async () => {
+    await new Promise((r) => setTimeout(r, 20))
+    executionOrder.push('t2')
+    return 2
+  }, 'task2')
+
+  const [res1, res2] = await Promise.all([t1, t2])
+
+  assert.equal(res1, 1)
+  assert.equal(res2, 2)
+  assert.deepEqual(executionOrder, ['t1', 't2'])
+
+  const stats = queue.getStats()
+  assert.equal(stats.totalProcessed, 2)
+  assert.equal(stats.activeWorkers, 0)
+})
+
+test('HardwareResourceManager: suporta probe de pagefile/memoria virtual', async () => {
+  const mockPagefileProbe = async () => ({
+    allocatedBaseSizeMB: 43000,
+    currentUsageMB: 2300,
+    peakUsageMB: 25000,
+  })
+
+  const manager = new HardwareResourceManager({
+    memoryProbe: () => ({ totalBytes: 16 * 1024 * 1024 * 1024, freeBytes: 8 * 1024 * 1024 * 1024 }),
+    gpuProbe: async () => ({ available: true, devices: [{ name: 'GTX 1650', memoryTotalMiB: 4096, memoryUsedMiB: 1200 }] }),
+    cpuProbe: async () => 15,
+    ollamaProbe: async () => ({ status: 'available', runningModels: [] }),
+    pagefileProbe: mockPagefileProbe,
+  })
+
+  const snapshot = await manager.getSnapshot()
+  assert.ok(snapshot.virtualMemory)
+  assert.equal(snapshot.virtualMemory.allocatedBaseSizeMB, 43000)
+  assert.equal(snapshot.virtualMemory.currentUsageMB, 2300)
+})
