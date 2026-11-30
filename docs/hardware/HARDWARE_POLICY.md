@@ -105,3 +105,28 @@ Em uma segunda amostra, a API /api/ps reportou qwen2.5-coder:3b com 2.163.568.80
 Quando a VRAM não pode ser usada com segurança, o gerenciador tenta uma alternativa local CPU-only antes do provedor externo. A decisão exige RAM física livre estimada em pelo menos 1,75× o tamanho do modelo + 1,5 GiB de reserva e CPU abaixo de 85%; se a leitura de CPU estiver indisponível, exige mais 1 GiB de margem. Se os limites não forem atendidos, a inferência local é bloqueada.
 
 No modo CPU-only, Ollama recebe num_gpu: 0, até quatro threads, contexto de 2.048 tokens e keep_alive de 1 minuto. A opção é por requisição e não altera o serviço Ollama global. Esse modo pode ser significativamente mais lento; o JARVIS não sacrifica a RAM do Windows para forçar a execução.
+
+### 5.3. Alertas consultivos de recursos
+
+O `HardwareResourceManager` agora anexa `resourceWarnings` ao snapshot e os devolve no evento cognitivo do AgentRunner:
+- CPU >= 85%: aviso; >= 95%: crítico.
+- RAM >= 85%: aviso; >= 92%: crítico.
+- VRAM >= 80%: aviso; >= 92%: crítico, somente quando a GPU foi detectada.
+- GPU >= 85 °C: crítico.
+- RAM >= 85% junto com pagefile >= 85%: pressão combinada de memória.
+- Menos de 10 GiB livres no volume do projeto: aviso de armazenamento.
+
+Os alertas são informativos: não alteram pagefile, serviços, drivers, processos ou variáveis globais do Ollama.
+Quando o probe de GPU falha, o snapshot informa `available=false` e VRAM/modelo como `null`; o JARVIS não apresenta mais a GTX 1650 ou 4 GB como se tivessem sido medidos naquele turno.
+
+### 5.4. Política de memória virtual e armazenamento
+
+- O pagefile é monitorado como métrica de diagnóstico, não como RAM adicional nem como acelerador de inferência.
+- Não fixar um pagefile de 64 GB com base em relatos isolados de máquinas diferentes. Manter o gerenciamento automático do Windows até existir benchmark repetível que justifique uma alteração.
+- Não usar `mlock` por padrão em uma máquina com 16 GB de RAM; evitar manter pesos residentes à força enquanto Electron, WSL e outros processos competem por memória.
+- Não desativar `mmap` automaticamente. O benefício depende da pressão real de memória e do tamanho do modelo.
+- Não reduzir espaço livre do SSD com downloads de modelos redundantes. Antes de baixar novos pesos, verificar o tamanho instalado e a margem de armazenamento.
+
+### 5.5. Ajustes globais do Ollama
+
+`OLLAMA_NUM_PARALLEL=1` e `OLLAMA_MAX_LOADED_MODELS=1` são opções a considerar para uma instância dedicada, mas não são gravadas automaticamente pelo JARVIS. A fila local do AgentRunner já limita a uma inferência ativa e oito solicitações aguardando. Qualquer mudança global exige benchmark e reinicialização controlada do serviço.

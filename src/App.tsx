@@ -1,8 +1,5 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
-import { Hud } from './ui/Hud'
-import { Boot } from './ui/Boot'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Ignition } from './ui/Ignition'
-import { Diagnostics } from './ui/Diagnostics'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
 import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
@@ -31,7 +28,42 @@ import { startAnalyser, micLevel } from './lib/audio'
 import { probeCapabilities } from './lib/capabilities'
 import { env } from './config'
 
+const Hud = lazy(() => import('./ui/Hud').then(({ Hud }) => ({ default: Hud })))
+const Boot = lazy(() => import('./ui/Boot').then(({ Boot }) => ({ default: Boot })))
+const Diagnostics = lazy(() => import('./ui/Diagnostics').then(({ Diagnostics }) => ({ default: Diagnostics })))
 const Scene = lazy(() => import('./scene/Scene').then(({ Scene }) => ({ default: Scene })))
+
+function DeferredScene() {
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number
+      cancelIdleCallback?: (handle: number) => void
+    }
+    let idleHandle: number | null = null
+    let timeoutHandle: number | null = null
+
+    if (idleWindow.requestIdleCallback) {
+      idleHandle = idleWindow.requestIdleCallback(() => setReady(true), { timeout: 1200 })
+    } else {
+      timeoutHandle = window.setTimeout(() => setReady(true), 250)
+    }
+
+    return () => {
+      if (idleHandle !== null) idleWindow.cancelIdleCallback?.(idleHandle)
+      if (timeoutHandle !== null) window.clearTimeout(timeoutHandle)
+    }
+  }, [])
+
+  if (!ready) return <div className="scene-loading" aria-hidden="true" />
+
+  return (
+    <Suspense fallback={<div className="scene-loading" aria-hidden="true" />}>
+      <Scene />
+    </Suspense>
+  )
+}
 
 /**
  * The conversation.
@@ -999,12 +1031,16 @@ export default function App() {
 
   return (
     <>
-      <Suspense fallback={<div className="scene-loading" aria-hidden="true" />}>
-        <Scene />
+      <DeferredScene />
+      <Suspense fallback={null}>
+        <Hud />
       </Suspense>
-      <Hud />
-      <Boot />
-      <Diagnostics />
+      <Suspense fallback={null}>
+        <Boot />
+      </Suspense>
+      <Suspense fallback={null}>
+        <Diagnostics />
+      </Suspense>
       <Ignition onStart={() => void powerOn()} />
     </>
   )

@@ -227,7 +227,8 @@ export class AgentRunner {
                   specialistText += chunk.content
                   if (specialistText.length >= 1_500) break
                 }
-                if (chunk.provider === 'ollama' && chunk.model) {
+                if (chunk.provider === 'ollama' && chunk.model &&
+                    (!modelPreparation?.alreadyRunning || modelPreparation.managed === true)) {
                   this.modelLifecycleManager?.markModelActive?.(chunk.model)
                 }
               }
@@ -302,6 +303,7 @@ export class AgentRunner {
           if (chunk.provider) lastProvider = chunk.provider;
           if (chunk.model) lastModel = chunk.model;
           if (chunk.provider === 'ollama' && chunk.model &&
+              (!modelPreparation?.alreadyRunning || modelPreparation.managed === true) &&
               typeof this.modelLifecycleManager?.markModelActive === 'function') {
             this.modelLifecycleManager.markModelActive(chunk.model);
           }
@@ -419,6 +421,7 @@ export class AgentRunner {
         strategy: cognitiveAnalysis.strategy.strategy,
         complexity: cognitiveAnalysis.strategy.complexity,
         hardwarePressure: modelPreparation?.pressure ?? null,
+        hardwareWarnings: modelPreparation?.resourceWarnings || [],
         taskCount: cognitiveAnalysis.dag?.taskCount || 0,
         specialistsPlanned: cognitiveAnalysis.specialistRoster || [],
         collaboration: {

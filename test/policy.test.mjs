@@ -177,3 +177,26 @@ test('local tools require write mode for task mutations, app launch and report e
   assert.equal(allowed('mcp__jarvis__open_app', { target: 'notepad' }), false)
   assert.equal(allowed('mcp__jarvis__open_app', { target: 'notepad' }, true), true)
 })
+
+test('self-coding tools require write mode except for bounded read-only inspection', () => {
+  for (const name of [
+    'create_evolution_sandbox',
+    'apply_code_patch',
+    'scaffold_project',
+    'propose_evolution',
+    'discard_evolution_sandbox',
+  ]) {
+    assert.equal(allowed('mcp__jarvis_self_coding__' + name, {}), false, name + ' must be blocked in read-only mode')
+    assert.equal(allowed('mcp__jarvis_self_coding__' + name, {}, true), true, name + ' must work with writes enabled')
+  }
+  assert.equal(allowed('mcp__jarvis_self_coding__read_file_range', { relativePath: 'src/index.ts' }), true)
+  assert.equal(allowed('mcp__jarvis_self_coding__get_code_diff', { relativePath: 'src/index.ts' }), true)
+  assert.equal(allowed('mcp__jarvis_self_coding__run_sandbox_quality_gate', { sandboxId: 'evolve_test' }), true)
+})
+
+test('Self-coding and dynamic plugin namespaces stay behind machine write mode', () => {
+  assert.equal(decideTool('mcp__jarvis_self_coding__apply_code_patch', false), false)
+  assert.equal(decideTool('mcp__jarvis_self_coding__apply_code_patch', true), true)
+  assert.equal(decideTool('mcp__jarvis_plugin_fitness_tracker__fitness_tracker_log_workout', false), false)
+  assert.equal(decideTool('mcp__jarvis_plugin_fitness_tracker__fitness_tracker_log_workout', true), true)
+})

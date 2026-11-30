@@ -67,3 +67,14 @@ A ferramenta `manage_tasks` agora mantém tarefas entre reinicializações do JA
 Controles: máximo de 100 workspaces, 1.000 tarefas por workspace, título até 200 caracteres, descrição até 2.000 caracteres, datas ISO validadas, prioridade enumerada, serialização de gravações no mesmo processo e escrita atômica. Se o JSON estiver inválido, a operação falha sem sobrescrever o arquivo.
 
 **Limite conhecido:** o lock é por processo Node. Para múltiplas instâncias independentes do JARVIS gravando simultaneamente no mesmo arquivo, a próxima evolução deve migrar essa store para SQLite com transações e constraints.
+
+### Redação de segredos no contexto conversacional
+
+Antes de qualquer mensagem de histórico chegar ao provedor, o resumidor agora redige padrões comuns de chaves API, tokens Bearer, JWT e campos estruturados sensíveis (password, token, secret, authorization e credential), inclusive dentro de argumentos JSON de tool calls. O sinal redactedSecrets é exposto na telemetria cognitiva. Tarefas também rejeitam campos com credenciais em vez de persistir esses valores.
+
+### Lições aprendidas e tarefas agendadas (schema v8)
+
+- Lições aprendidas validam categoria, tamanho e confiança (0–1), rejeitam segredos e limitam buscas a 100 resultados.
+- Tarefas agendadas aceitam apenas notify, remind e check_condition; cron/intervalo e datas são validados, payload limitado a 4 KB e segredos rejeitados.
+- Listagem e atualização de execução são sempre limitadas ao workspace; uma colisão de task_id entre workspaces não pode sobrescrever dados de outro espaço.
+- A tabela oferece persistência, mas ainda não existe um worker de scheduler que execute essas tarefas automaticamente. Nenhum comando arbitrário ou shell é executado por essa camada.

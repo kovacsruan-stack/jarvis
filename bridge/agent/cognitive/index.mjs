@@ -63,15 +63,15 @@ export class CognitiveLayer {
    */
   postProcess(prompt, response, metadata = {}) {
     const reflection = this.adaptiveReasoning.selfReflect(prompt, response);
+    const contradiction = this.factVerifier.detectContradictions(response, metadata.knownMemories || []);
     const confidence = this.adaptiveReasoning.computeConfidence({
       provider: metadata.provider,
       toolUsed: metadata.toolUsed,
       selfReflectionScore: reflection.score,
       claimGuardResult: metadata.claimGuardResult,
+      contradictionResult: contradiction,
       deterministic: metadata.deterministic
     });
-
-    const contradiction = this.factVerifier.detectContradictions(response, metadata.knownMemories || []);
 
     const suggestions = this.proactive.evaluate({
       intent: metadata.intent,

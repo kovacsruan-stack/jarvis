@@ -1,6 +1,8 @@
 // bridge/agent/index.mjs
 // Ponto de entrada consolidado do cérebro multiprovedor gratuito do JARVIS
 
+import os from 'node:os';
+import path from 'node:path';
 import { getStoredCredentials } from '../credentials.mjs';
 import { GeminiProvider } from './providers/gemini_provider.mjs';
 import { GroqProvider } from './providers/groq_provider.mjs';
@@ -17,9 +19,15 @@ import { basicCalculatorToolDefinition } from './basic_calculator.mjs';
 import { openAppToolDefinition } from './app_launcher.mjs';
 import { createAssistantTools } from './assistant_tools.mjs';
 import { PracticalTools, createPracticalToolDefinitions } from './practical_tools.mjs';
-import { HardwareResourceManager, ModelLifecycleManager, ResponseCache, TaskQueue } from './hardware_optimizer.mjs';
+import { HardwareResourceManager, ModelLifecycleManager, ResponseCache, TaskQueue, buildResourceWarnings } from './hardware_optimizer.mjs';
 import { JarvisAgentCoordinator, SPECIALIZED_AGENT_TYPES } from './specialized_agents.mjs';
 import { CognitiveLayer } from './cognitive/index.mjs';
+import { SelfCodingSandboxManager } from './self_coding/sandbox_manager.mjs';
+import { EngineeringTools, createEngineeringToolDefinitions } from './self_coding/engineering_tools.mjs';
+import { DynamicPluginManager } from './plugins/dynamic_plugin_manager.mjs';
+import { ProactiveScheduler } from './scheduler/proactive_scheduler.mjs';
+import { SoftwareEngineeringTeam } from './self_coding/software_team_pipeline.mjs';
+import { LocalWebDiagnostic, createVisualVerificationToolDefinitions } from './visual_verification/browser_diagnostic.mjs';
 
 let sharedRouter = null;
 
@@ -74,6 +82,22 @@ export function createAgentRunner({ mcpServers = {}, allowWrites = false } = {})
     toolRegistry.registerTool(practicalTool.name, practicalTool);
   }
 
+  const projectRoot = path.resolve(process.env.JARVIS_PROJECT_ROOT || process.cwd());
+  const sandboxManager = new SelfCodingSandboxManager({
+    repoRoot: projectRoot,
+    sandboxBaseDir: process.env.JARVIS_SANDBOX_DIR || path.join(os.homedir(), '.jarvis', 'sandboxes'),
+  });
+  for (const engineeringTool of createEngineeringToolDefinitions({
+    baseDir: projectRoot,
+    sandboxManager,
+  })) {
+    toolRegistry.registerTool(engineeringTool.name, engineeringTool, 'jarvis_self_coding');
+  }
+
+  for (const visualTool of createVisualVerificationToolDefinitions()) {
+    toolRegistry.registerTool(visualTool.name, visualTool, 'jarvis');
+  }
+
   return new AgentRunner({
     router,
     toolRegistry,
@@ -102,7 +126,16 @@ export {
   ModelLifecycleManager,
   ResponseCache,
   TaskQueue,
+  buildResourceWarnings,
   JarvisAgentCoordinator,
   SPECIALIZED_AGENT_TYPES,
-  CognitiveLayer
+  CognitiveLayer,
+  SelfCodingSandboxManager,
+  EngineeringTools,
+  createEngineeringToolDefinitions,
+  DynamicPluginManager,
+  ProactiveScheduler,
+  SoftwareEngineeringTeam,
+  LocalWebDiagnostic,
+  createVisualVerificationToolDefinitions
 };

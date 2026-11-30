@@ -179,3 +179,29 @@ As discussões abaixo são evidência comunitária e relatos de usuários, não 
 3. Não manter vários modelos carregados simultaneamente sob pressão.
 4. Medir o offload pela API local do Ollama e pelo nvidia-smi, não por estimativas de tamanho do arquivo GGUF.
 5. Tratar resultados de fóruns como hipóteses a validar com benchmarks locais.
+
+## 15. Pesquisa complementar — pressão de memória, paginação e uso de GPU (30/11/2026)
+
+### Fontes primárias e relatos da comunidade
+- Ollama FAQ: https://github.com/ollama/ollama/blob/main/docs/faq.mdx
+  - `num_ctx` aumenta o consumo de memória conforme a janela de contexto.
+  - `ollama ps` mostra se o modelo está em CPU, GPU ou dividido entre os dois.
+  - `OLLAMA_NUM_PARALLEL`, `OLLAMA_MAX_LOADED_MODELS` e `OLLAMA_MAX_QUEUE` controlam concorrência, modelos residentes e fila. Aumentar paralelismo também aumenta memória exigida.
+- llama.cpp Server: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+  - O cache KV aceita formatos quantizados como `q8_0` e `q4_0`; isso é uma opção de economia de memória a medir, não uma melhoria gratuita sem trade-off de qualidade.
+  - `mmap` carrega páginas sob demanda; `mlock` mantém o modelo residente e exige mais RAM. Para 16 GB de RAM, não habilitar `mlock` por padrão.
+- Relato recente do r/LocalLLaMA (24/11/2026): https://www.reddit.com/r/LocalLLaMA/comments/1y45xqi/anyone_else_on_windows_recently_started_to_get/
+  - Um usuário com hardware muito superior relatou falhas de alocação e melhora após alterar o pagefile e uma configuração do driver. É um caso individual, não evidência para fixar 64 GB de paginação em computadores com 16 GB de RAM.
+
+### Decisões aplicadas ao JARVIS
+1. Manter uma inferência local por vez e fila limitada a oito pedidos; não aumentar `OLLAMA_NUM_PARALLEL` em máquina com 4 GB de VRAM.
+2. Continuar reduzindo `num_ctx` para 2.048 sob pressão e usar `keep_alive` curto, sem alterar configurações globais do Ollama.
+3. Não habilitar `mlock`, nem desativar `mmap` automaticamente. Ambos mudam o compromisso entre RAM residente, page-outs e tempo de carregamento.
+4. Não aumentar o pagefile automaticamente. Paginação evita alguns erros de commit, mas não substitui RAM/VRAM e pode causar thrashing no SSD.
+5. Usar `ollama ps` e `nvidia-smi` para confirmar a distribuição real CPU/GPU; não inferir offload apenas pelo nome do modelo.
+6. Adicionar alertas consultivos de saturação de CPU, RAM, VRAM, temperatura, paginação combinada com RAM alta e espaço livre em disco. Os alertas não alteram configurações nem encerram processos.
+
+### Limitações e próximos experimentos
+- Testar cache KV quantizado somente se a versão e a API do runtime local expuserem a opção; medir latência, qualidade e pico de memória antes de habilitar.
+- Comparar contextos 2K e 4K com prompts idênticos, registrando TTFB, tokens/s, RAM comprometida e VRAM.
+- Avaliar uma instância Ollama dedicada ao JARVIS apenas se outros aplicativos continuarem competindo pela mesma instância; isso aumenta isolamento, mas também pode duplicar consumo de memória.

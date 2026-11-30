@@ -5,7 +5,11 @@
 
 export class ProactiveAssistantEngine {
   constructor(options = {}) {
-    this.maxSuggestions = options.maxSuggestions || 2;
+    const maxSuggestions = options.maxSuggestions ?? 2;
+    if (!Number.isInteger(maxSuggestions) || maxSuggestions < 0 || maxSuggestions > 10) {
+      throw new RangeError('maxSuggestions deve ser um inteiro entre 0 e 10.');
+    }
+    this.maxSuggestions = maxSuggestions;
   }
 
   /**
@@ -13,7 +17,7 @@ export class ProactiveAssistantEngine {
    * @param {object} params
    * @returns {Array<object>} Lista de sugestoes proativas recomendadas
    */
-  evaluate({ intent, lastAction, hardwarePressure, entities = {}, error = null }) {
+  evaluate({ intent, lastAction, hardwarePressure, entities = {}, error = null } = {}) {
     const suggestions = [];
 
     // 1. Sugestao de recuperacao caso tenha ocorrido erro

@@ -7,6 +7,7 @@ import {
   PRESSURE_LEVELS,
   HardwareResourceManager,
   ModelLifecycleManager,
+  buildResourceWarnings,
 } from '../bridge/agent/hardware_optimizer.mjs'
 
 test('evaluateResourcePressure calcula níveis corretos com base em RAM e VRAM', () => {
@@ -326,4 +327,77 @@ test('ModelLifecycleManager usa fallback CPU-only apenas com RAM e CPU suficient
   }).prepareForModel('qwen3:1.7b')
   assert.equal(busyCpu.ready, false)
   assert.equal(busyCpu.reason, 'cpu_fallback_memory_or_cpu_pressure')
+})
+
+test('HardwareResourceManager não inventa GPU/VRAM quando o probe não está disponível', async () => {
+  const manager = new HardwareResourceManager({
+    gpuProbe: async () => ({ available: false, reason: 'probe_unavailable', devices: [] }),
+    cpuProbe: async () => 20,
+    ollamaProbe: async () => ({ status: 'offline', runningModels: [], installedModels: [] }),
+    memoryProbe: () => ({ totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 }),
+    pagefileProbe: async () => ({ available: false, files: [] }),
+  })
+
+  const snapshot = await manager.getSnapshot()
+  assert.equal(snapshot.gpu.available, false)
+  assert.equal(snapshot.gpu.name, null)
+  assert.equal(snapshot.gpu.vramTotalMiB, null)
+  assert.equal(snapshot.gpu.vramFreeMiB, null)
+  assert.equal(snapshot.gpu.vramUsedPercent, 0)
+})
+
+test('ModelLifecycleManager não duplica estimativa nem assume propriedade de modelo já carregado por terceiros', async () => {
+  const manager = new ModelLifecycleManager({
+    resourceManager: {
+      getSnapshot: async () => ({
+        gpu: {
+          available: true,
+          name: 'NVIDIA GeForce GTX 1650',
+          vramTotalMiB: 4096,
+          vramUsedMiB: 3396,
+          vramFreeMiB: 700,
+          vramUsedPercent: 82.9,
+        },
+        ram: { freeBytes: 8 * 1024 * 1024 * 1024 },
+        cpu: { usagePercent: 25, logicalCores: 8 },
+        ollama: {
+          status: 'online',
+          runningModels: [{ name: 'qwen3:1.7b', vramBytes: 1_300_000_000 }],
+          installedModels: [{ name: 'qwen3:1.7b', sizeBytes: 1_300_000_000 }],
+        },
+        pressure: PRESSURE_LEVELS.CRITICAL,
+        recommendedContextSize: 2048,
+        recommendedKeepAlive: '1m',
+      }),
+    },
+  })
+
+  const preparation = await manager.prepareForModel('qwen3:1.7b')
+  assert.equal(preparation.ready, true)
+  assert.equal(preparation.alreadyRunning, true)
+  assert.equal(preparation.managed, false)
+  assert.equal(preparation.contextSize, 2048)
+})
+
+test('buildResourceWarnings combina RAM, paginação, VRAM, temperatura e espaço em disco', () => {
+  const warnings = buildResourceWarnings({
+    cpu: { usagePercent: 96 },
+    ram: { usedPercent: 93 },
+    gpu: { available: true, vramUsedPercent: 94, temperatureCelsius: 87 },
+    virtualMemory: { allocatedMB: 1000, currentUsageMB: 900 },
+    disk: { freeBytes: 5 * 1024 ** 3 },
+  })
+  const codes = warnings.map((warning) => warning.code)
+  assert.ok(codes.includes('cpu_saturation'))
+  assert.ok(codes.includes('ram_critical'))
+  assert.ok(codes.includes('vram_critical'))
+  assert.ok(codes.includes('gpu_temperature_high'))
+  assert.ok(codes.includes('pagefile_pressure'))
+  assert.ok(codes.includes('disk_space_low'))
+
+  const noGpu = buildResourceWarnings({
+    ram: { usedPercent: 40 },
+    gpu: { available: false, vramUsedPercent: 100, temperatureCelsius: 95 },
+  })
+  assert.deepEqual(noGpu, [])
 })

@@ -116,3 +116,60 @@ As 7 novas ferramentas práticas adicionadas ao ToolRegistry:
 - A gestão de tarefas passou a persistir em `%USERPROFILE%\.jarvis\tasks.json`, com workspaces separados, gravação temporária + rename atômico, serialização de operações dentro do processo, validação de esquema e proteção contra sobrescrita de JSON corrompido.
 
 - A política de ferramentas locais foi endurecida: `manage_tasks` em modo `list` permanece somente leitura; `add/update/complete/delete`, `export_report` e `open_app` exigem que o modo de escrita da máquina esteja habilitado. Isso fecha a exceção ampla do namespace local.
+
+### Otimização do frontend desktop
+
+- A cena 3D é carregada por React.lazy/Suspense somente após o navegador entrar em idle (com timeout de 1,2 s; fallback de 250 ms), separando o custo do Three.js do primeiro render da HUD.
+- O módulo de rastreamento das mãos é carregado sob demanda apenas quando o usuário habilita gestos; as lâminas carregam a API de gestos dinamicamente e cancelam os ciclos de animação ao desmontar ou desativar o recurso.
+- O fallback visual da cena não captura ponteiros e mantém a HUD utilizável durante o carregamento.
+
+
+## Atualização 30/11/2026 — execução adaptativa e carregamento sob demanda
+
+### Orquestração sensível à pressão de hardware
+
+- O ModelLifecycleManager propaga o nível medido de pressão (NORMAL, MODERATE, HIGH, CRITICAL) em todas as rotas de preparação local, inclusive fallback CPU-only.
+- O AgentRunner recalcula a estratégia cognitiva após receber o snapshot de hardware. Tarefas complexas passam para sequential_react sob pressão alta/crítica; a colaboração multiagente fica restrita à estratégia dag_multi_agent.
+- O status de pressão real passa a constar no evento cognitivo final, evitando que o painel indique uma estratégia sem relação com o estado medido do equipamento.
+- A confiança da resposta agora é reduzida conforme a severidade de contradições detectadas; até resultados determinísticos deixam de receber nível CERTAIN quando conflitam com evidências conhecidas.
+
+### Cancelamento cooperativo da fila
+
+- TaskQueue.enqueue aceita AbortSignal, rejeita sinais já cancelados e remove imediatamente tarefas pendentes canceladas.
+- O contador totalCancelled distingue cancelamentos de rejeições por saturação e de tarefas concluídas.
+- AgentRunner.runTurn encaminha o sinal do turno à fila; a inferência ativa continua usando o mesmo sinal para interromper o provedor, sem abrir concorrência adicional na GPU.
+
+### Carregamento sob demanda da interface
+
+- Cena Three.js, rastreamento MediaPipe, painel de blades, HUD, boot e diagnósticos foram separados em chunks.
+- MediaPipe só é solicitado quando o usuário ativa gestos ou quando uma interação gestual exige seus dados; o painel de blades só é carregado quando há conteúdo para exibir.
+- Na compilação local desta revisão, o chunk inicial index caiu de 1.722,64 kB (492,17 kB gzip) para 406,46 kB (124,67 kB gzip): redução aproximada de 76% no tamanho bruto e 75% no tamanho gzip.
+- Os maiores chunks adiados continuam grandes: Scene 970,49 kB, Kokoro 2.187,55 kB e WASM de inferência 21,60 MB (5,17 MB gzip). Eles não bloqueiam o bundle inicial, mas seguem como alvos de otimização específicos.
+- Cena 3D, Kokoro TTS e MediaPipe permanecem em chunks próprios; o carregamento do modelo de voz continua separado do bundle inicial. Os chunks grandes ainda precisam de otimização própria, sem remover recursos.
+
+### Validação desta revisão
+
+- Testes direcionados de fila, hardware e integração cognitiva: 27/27 aprovados.
+- TypeScript/Vite build: aprovado.
+- Oxlint: 0 avisos e 0 erros.
+- O build ainda reporta avisos de módulos node:fs/node:path externalizados por dependências do SDK Anthropic e de chunks assíncronos grandes. Não foram ocultados nem tratados como erros resolvidos.
+
+
+### Isolamento de plugins e autoevolução
+
+- Plugins dinâmicos exigem aprovação explícita, nomes de ferramentas com namespace próprio e schemas Zod executáveis; o registro rejeita colisões e valida os argumentos antes do handler.
+- Ferramentas de escrita de plugins respeitam o modo de escrita global do ToolRegistry; em modo somente leitura, o handler não é executado.
+- A autoevolução cria snapshots isolados, exclui credenciais, bancos locais, dependências, diretórios de build e links simbólicos, e bloqueia alterações fora da sandbox.
+- Engenharia de código limita leitura/gravação por tamanho, rejeita path traversal e exige sandbox ativa para aplicar patches ou gerar projetos.
+- A verificação de qualidade permanece bloqueada enquanto não existir isolamento de processos no nível do sistema operacional. Uma sandbox de arquivos não é tratada como container seguro; não se executam scripts gerados, e nenhuma proposta pode ser mesclada sem revisão humana e aprovação R2.
+
+
+### Validação consolidada da retomada (30/11/2026)
+
+- Suíte Node: 643 testes aprovados, 0 falhas.
+- Suíte Python: 159 testes aprovados.
+- Suíte de escala, TypeScript/Vite build, Oxlint, Ruff e git diff --check: concluídos com exit code 0.
+- Testes direcionados de fila, hardware e cognição: 38/38 aprovados.
+- A bateria progressiva com inferência real atingiu 15/34; os outros 19 cenários ficaram bloqueados por ausência de provedor gratuito disponível no momento. A avaliação Promptfoo também não concluiu os cenários dependentes do provedor. Isso não foi contabilizado como aprovação de qualidade do modelo.
+- O build mantém avisos de externalização de node:fs/node:path vindos do SDK Anthropic e chunks assíncronos grandes; o bundle inicial foi reduzido, mas Scene/Kokoro/WASM continuam como alvos específicos.
+- A execução de código gerado continua desabilitada até configurar isolamento de processos no nível do sistema operacional. Essa restrição é intencional e fail-closed.

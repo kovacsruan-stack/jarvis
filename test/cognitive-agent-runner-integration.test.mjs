@@ -403,3 +403,48 @@ test('AgentRunner adapts complex reasoning to critical hardware pressure without
   assert.equal(completion.cognitive.collaboration.executed, false)
 })
 
+
+test('AgentRunner não marca como gerenciado um modelo Ollama que já estava carregado por outro aplicativo', async () => {
+  let markCalls = 0
+  const runner = new AgentRunner({
+    router: {
+      async *chatStream() {
+        yield {
+          type: 'text_delta',
+          content: 'Modelo compartilhado pronto.',
+          provider: 'ollama',
+          model: 'qwen3:1.7b',
+        }
+      },
+    },
+    toolRegistry: {
+      getDefinitions: () => [],
+      executeTool: async () => ({ isError: true, content: 'not expected' }),
+    },
+    coordinator: {
+      coordinateTurn: () => ({
+        agentName: 'Jarvis General',
+        preferredModel: 'qwen3:1.7b',
+        filteredTools: [],
+      }),
+    },
+    modelLifecycleManager: {
+      prepareForModel: async () => ({
+        ready: true,
+        alreadyRunning: true,
+        managed: false,
+        contextSize: 2048,
+        keepAlive: '1m',
+        hardwareProfile: { gpu_model: 'GTX 1650', gpu_vram_mb: 4096 },
+      }),
+      markModelActive: () => { markCalls += 1 },
+    },
+  })
+
+  await runner.runTurn({
+    messages: [{ role: 'user', content: 'Explique um conceito rapidamente.' }],
+    preferredProvider: 'ollama',
+    send: () => {},
+  })
+  assert.equal(markCalls, 0)
+})

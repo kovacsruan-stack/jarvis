@@ -37,6 +37,7 @@ function createCpuOnlyFallback(snapshot, modelInfo, hardwareProfile, reason) {
       reason: 'cpu_fallback_memory_or_cpu_pressure',
       blockedReason: reason,
       hardwareProfile,
+      resourceWarnings: snapshot?.resourceWarnings || [],
       contextSize: 2048,
       keepAlive: '1m',
       requiredRamMiB: Math.ceil(requiredRamBytes / (1024 * 1024)),
@@ -46,7 +47,7 @@ function createCpuOnlyFallback(snapshot, modelInfo, hardwareProfile, reason) {
 
   return {
     ready: true,
-    managed: false,
+    managed: true,
     pressure: snapshot?.pressure ?? null,
     cpuOnly: true,
     numGpu: 0,
@@ -54,6 +55,7 @@ function createCpuOnlyFallback(snapshot, modelInfo, hardwareProfile, reason) {
     contextSize: 2048,
     keepAlive: '1m',
     hardwareProfile,
+    resourceWarnings: snapshot?.resourceWarnings || [],
     reason: 'cpu_only_fallback_' + reason,
     requiredRamMiB: Math.ceil(requiredRamBytes / (1024 * 1024)),
     freeRamMiB: Math.floor(freeRamBytes / (1024 * 1024)),
@@ -68,6 +70,56 @@ function createVerifiedHardwareProfile(snapshot) {
     gpu_model: gpu.name.trim(),
     gpu_vram_mb: gpu.vramTotalMiB,
   }
+}
+
+export function buildResourceWarnings(snapshot = {}) {
+  const warnings = []
+  const add = (code, severity, message, value) => warnings.push({ code, severity, message, value })
+
+  const cpu = Number(snapshot.cpu?.usagePercent)
+  const ram = Number(snapshot.ram?.usedPercent)
+  const vram = Number(snapshot.gpu?.vramUsedPercent)
+  const temperature = Number(snapshot.gpu?.temperatureCelsius)
+  const diskFree = Number(snapshot.disk?.freeBytes)
+  const pagefileAllocated = Number(
+    snapshot.virtualMemory?.allocatedMB ?? snapshot.virtualMemory?.allocatedBaseSizeMB,
+  )
+  const pagefileUsed = Number(snapshot.virtualMemory?.currentUsageMB)
+
+  if (Number.isFinite(cpu) && cpu >= 95) {
+    add('cpu_saturation', 'critical', 'CPU próxima da saturação; limite tarefas simultâneas.', cpu)
+  } else if (Number.isFinite(cpu) && cpu >= 85) {
+    add('cpu_high_usage', 'warning', 'CPU com utilização elevada.', cpu)
+  }
+
+  if (Number.isFinite(ram) && ram >= 92) {
+    add('ram_critical', 'critical', 'RAM física quase esgotada; evite carregar modelos adicionais.', ram)
+  } else if (Number.isFinite(ram) && ram >= 85) {
+    add('ram_high_usage', 'warning', 'RAM física com pouca margem disponível.', ram)
+  }
+
+  if (snapshot.gpu?.available && Number.isFinite(vram) && vram >= 92) {
+    add('vram_critical', 'critical', 'VRAM quase esgotada; suspenda novas cargas de modelo.', vram)
+  } else if (snapshot.gpu?.available && Number.isFinite(vram) && vram >= 80) {
+    add('vram_high_usage', 'warning', 'VRAM com pouca margem para novos modelos.', vram)
+  }
+
+  if (snapshot.gpu?.available && Number.isFinite(temperature) && temperature >= 85) {
+    add('gpu_temperature_high', 'critical', 'Temperatura da GPU elevada; reduza a carga e verifique a refrigeração.', temperature)
+  }
+
+  if (Number.isFinite(ram) && ram >= 85 && pagefileAllocated > 0 && Number.isFinite(pagefileUsed)) {
+    const pagefilePercent = (pagefileUsed / pagefileAllocated) * 100
+    if (pagefilePercent >= 85) {
+      add('pagefile_pressure', 'critical', 'RAM e arquivo de paginação estão sob pressão simultânea.', pagefilePercent)
+    }
+  }
+
+  if (Number.isFinite(diskFree) && diskFree < 10 * 1024 ** 3) {
+    add('disk_space_low', 'warning', 'Menos de 10 GiB livres no volume do projeto.', diskFree)
+  }
+
+  return warnings
 }
 
 export const PRESSURE_LEVELS = Object.freeze({
@@ -178,9 +230,15 @@ export class HardwareResourceManager {
     ])
 
     const primaryGpu = gpuResult?.devices?.[0] || null
-    const vramTotalMiB = primaryGpu?.memoryTotalMiB || 4096
-    const vramUsedMiB = primaryGpu?.memoryUsedMiB || 0
-    const vramUsedPercent = vramTotalMiB > 0 ? (vramUsedMiB / vramTotalMiB) * 100 : 0
+    const gpuAvailable = Boolean(gpuResult?.available && primaryGpu &&
+      Number.isFinite(primaryGpu.memoryTotalMiB) && primaryGpu.memoryTotalMiB > 0)
+    const vramTotalMiB = gpuAvailable ? primaryGpu.memoryTotalMiB : null
+    const vramUsedMiB = gpuAvailable && Number.isFinite(primaryGpu.memoryUsedMiB)
+      ? primaryGpu.memoryUsedMiB
+      : null
+    const vramUsedPercent = gpuAvailable
+      ? (vramUsedMiB / vramTotalMiB) * 100
+      : 0
 
     const pressure = evaluateResourcePressure({
       memoryUsedPercent,
@@ -207,13 +265,17 @@ export class HardwareResourceManager {
         processHeapUsedBytes: processMemory.heapUsed,
       },
       gpu: {
-        available: Boolean(gpuResult?.available && primaryGpu && primaryGpu.memoryTotalMiB > 0),
-        name: primaryGpu?.name || HARDWARE_PROFILE.gpuModel,
+        available: gpuAvailable,
+        name: gpuAvailable ? primaryGpu.name : null,
         temperatureCelsius: primaryGpu?.temperatureCelsius ?? null,
         utilizationPercent: primaryGpu?.utilizationPercent ?? null,
         vramTotalMiB,
         vramUsedMiB,
-        vramFreeMiB: primaryGpu?.memoryFreeMiB || Math.max(0, vramTotalMiB - vramUsedMiB),
+        vramFreeMiB: gpuAvailable
+          ? (Number.isFinite(primaryGpu.memoryFreeMiB)
+              ? primaryGpu.memoryFreeMiB
+              : Math.max(0, vramTotalMiB - vramUsedMiB))
+          : null,
         vramUsedPercent: Math.round(vramUsedPercent * 10) / 10,
       },
       disk: diskInfo,
@@ -223,6 +285,7 @@ export class HardwareResourceManager {
         installedModels: ollamaRuntime?.installedModels || [],
       },
     }
+    snapshot.resourceWarnings = buildResourceWarnings(snapshot)
 
     this.metricsHistory.push({
       timestamp: snapshot.timestamp,
@@ -307,6 +370,7 @@ export class ModelLifecycleManager {
     const snapshot = await this.resourceManager.getSnapshot()
     const hardwareProfile = createVerifiedHardwareProfile(snapshot)
     const running = snapshot.ollama.runningModels || []
+    const targetAlreadyRunning = running.find((model) => model.name === targetModel)
     const runningOtherModels = running.filter((model) => model.name !== targetModel)
     const managedPreviousModels = this.currentlyLoadedModel
       ? runningOtherModels.filter((model) => model.name === this.currentlyLoadedModel)
@@ -314,7 +378,52 @@ export class ModelLifecycleManager {
     const targetModelInfo = (snapshot.ollama.installedModels || [])
       .find((model) => model.name === targetModel)
 
-    if (snapshot.ollama.status !== 'online' || !targetModelInfo) {
+    if (snapshot.ollama.status !== 'online') {
+      return {
+        ready: true,
+        managed: false,
+        pressure: snapshot.pressure,
+        hardwareProfile,
+        resourceWarnings: snapshot.resourceWarnings || [],
+        contextSize: snapshot.recommendedContextSize,
+        keepAlive: snapshot.recommendedKeepAlive,
+        vramFreeMiB: snapshot.gpu.vramFreeMiB,
+      }
+    }
+
+    if (targetAlreadyRunning) {
+      const rawVramBytes = targetAlreadyRunning.vramBytes ?? targetAlreadyRunning.size_vram
+      const modelVramBytes = Number(rawVramBytes)
+      const modelUsesGpu = !Number.isFinite(modelVramBytes) || modelVramBytes > 0
+      if (!snapshot.gpu.available && (modelUsesGpu || !Number.isFinite(modelVramBytes))) {
+        return {
+          ready: false,
+          reason: 'gpu_probe_unavailable_existing_model',
+          hardwareProfile: null,
+          vramFreeMiB: null,
+        }
+      }
+      if (modelUsesGpu && snapshot.gpu.vramFreeMiB < 512) {
+        return {
+          ready: false,
+          reason: 'target_model_already_running_critical_vram',
+          hardwareProfile,
+          vramFreeMiB: snapshot.gpu.vramFreeMiB,
+        }
+      }
+      return {
+        ready: true,
+        managed: this.currentlyLoadedModel === targetModel,
+        alreadyRunning: true,
+        pressure: snapshot.pressure,
+        hardwareProfile,
+        contextSize: snapshot.recommendedContextSize,
+        keepAlive: snapshot.recommendedKeepAlive,
+        vramFreeMiB: snapshot.gpu.vramFreeMiB,
+      }
+    }
+
+    if (!targetModelInfo) {
       return {
         ready: true,
         managed: false,
@@ -373,6 +482,7 @@ export class ModelLifecycleManager {
       managed: true,
       pressure: snapshot.pressure,
       hardwareProfile,
+      resourceWarnings: snapshot.resourceWarnings || [],
       contextSize: snapshot.recommendedContextSize,
       keepAlive: snapshot.recommendedKeepAlive,
       vramFreeMiB: snapshot.gpu.vramFreeMiB,
@@ -413,9 +523,19 @@ export class ModelLifecycleManager {
  * Elimina consumo de CPU/GPU para perguntas repetidas ou puramente computacionais.
  */
 export class ResponseCache {
-  constructor({ maxEntries = 128, defaultTtlMs = 1000 * 60 * 30 } = {}) {
+  constructor({ maxEntries = 128, defaultTtlMs = 1000 * 60 * 30, maxValueBytes = 64 * 1024 } = {}) {
+    if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > 4096) {
+      throw new RangeError('maxEntries deve ser um inteiro entre 1 e 4096.')
+    }
+    if (!Number.isInteger(defaultTtlMs) || defaultTtlMs < 1 || defaultTtlMs > 86_400_000) {
+      throw new RangeError('defaultTtlMs deve estar entre 1 ms e 24 horas.')
+    }
+    if (!Number.isInteger(maxValueBytes) || maxValueBytes < 128 || maxValueBytes > 1_048_576) {
+      throw new RangeError('maxValueBytes deve estar entre 128 bytes e 1 MiB.')
+    }
     this.maxEntries = maxEntries
     this.defaultTtlMs = defaultTtlMs
+    this.maxValueBytes = maxValueBytes
     this.cache = new Map()
     this.hits = 0
     this.misses = 0
@@ -448,7 +568,21 @@ export class ResponseCache {
 
   set(key, value, ttlMs = this.defaultTtlMs) {
     const normKey = this._normalizeKey(key)
-    if (!normKey || value === undefined) return false
+    if (!normKey || normKey.length > 512 || value === undefined) return false
+    if (!Number.isInteger(ttlMs) || ttlMs < 1 || ttlMs > 86_400_000) {
+      throw new RangeError('ttlMs deve estar entre 1 ms e 24 horas.')
+    }
+
+    let serializedValue
+    try {
+      serializedValue = JSON.stringify(value)
+    } catch {
+      return false
+    }
+    if (typeof serializedValue !== 'string' ||
+        Buffer.byteLength(serializedValue, 'utf8') > this.maxValueBytes) {
+      return false
+    }
 
     if (this.cache.has(normKey)) {
       this.cache.delete(normKey)

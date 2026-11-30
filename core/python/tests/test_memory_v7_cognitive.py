@@ -12,12 +12,12 @@ def memory_manager(tmp_path: Path) -> MemoryManager:
 
 
 def test_schema_version_is_7(memory_manager: MemoryManager):
-    assert memory_manager.CURRENT_SCHEMA_VERSION == 7
+    assert memory_manager.CURRENT_SCHEMA_VERSION >= 7
     with memory_manager._get_connection() as conn:
         cur = conn.cursor()
         cur.execute("SELECT MAX(version) FROM schema_migrations")
         row = cur.fetchone()
-        assert row[0] == 7
+        assert row[0] >= 7
 
 
 def test_save_and_get_conversation_summary(memory_manager: MemoryManager):

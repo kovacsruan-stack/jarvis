@@ -262,3 +262,35 @@ test('ContextAwarenessEngine reconhece hardware atual sem fixar GTX 1650 e reduz
   const home = engine.analyze('Acenda a luz da sala.')
   assert.equal(home.intent, 'home_automation')
 })
+
+test('Motores cognitivos validam configurações e aceitam desativação explícita de sugestões', () => {
+  assert.throws(() => new AdaptiveReasoningEngine({ minConfidenceThreshold: 1.1 }), /minConfidenceThreshold/)
+  assert.throws(() => new ProactiveAssistantEngine({ maxSuggestions: 11 }), /maxSuggestions/)
+  const disabled = new ProactiveAssistantEngine({ maxSuggestions: 0 })
+  assert.deepEqual(disabled.evaluate({ intent: 'code' }), [])
+  assert.deepEqual(new ProactiveAssistantEngine().evaluate(), [])
+})
+
+test('AdaptiveReasoningEngine reduz a confiança quando detecta contradições', () => {
+  const engine = new AdaptiveReasoningEngine()
+  const conflict = {
+    hasContradiction: true,
+    conflictCount: 1,
+    conflicts: [{ severity: 'CRITICAL', type: 'policy_contradiction' }],
+  }
+
+  const contradicted = engine.computeConfidence({
+    selfReflectionScore: 0.95,
+    contradictionResult: conflict,
+  })
+  assert.equal(contradicted.level, 'LOW')
+  assert.ok(contradicted.score < 0.5)
+  assert.match(contradicted.explanation, /conflito/)
+
+  const deterministicConflict = engine.computeConfidence({
+    deterministic: true,
+    contradictionResult: conflict,
+  })
+  assert.notEqual(deterministicConflict.level, 'CERTAIN')
+  assert.ok(deterministicConflict.score < 1)
+})

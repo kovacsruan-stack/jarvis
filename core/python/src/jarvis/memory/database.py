@@ -32,6 +32,83 @@ VALID_WORKSPACES = frozenset({
     "treinador_ruan",
     "studio_rk",
 })
+SENSITIVE_FIELD_PATTERN = re.compile(
+    r"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|authorization|credential)",
+    re.IGNORECASE,
+)
+
+
+def _contains_sensitive_data(value: Any, depth: int = 0) -> bool:
+    if depth > 8:
+        return True
+    if isinstance(value, dict):
+        return any(
+            SENSITIVE_FIELD_PATTERN.search(str(key)) is not None
+            or _contains_sensitive_data(nested, depth + 1)
+            for key, nested in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_contains_sensitive_data(item, depth + 1) for item in value)
+    if isinstance(value, str):
+        return any(pattern.search(value) is not None for pattern in SENSITIVE_TEXT_PATTERNS)
+    return False
+
+
+def _valid_cron_field(field: str, minimum: int, maximum: int) -> bool:
+    if not field:
+        return False
+    for segment in field.split(","):
+        if not segment:
+            return False
+        parts = segment.split("/")
+        if len(parts) > 2:
+            return False
+        base = parts[0]
+        if len(parts) == 2:
+            if not parts[1].isdigit() or int(parts[1]) < 1 or int(parts[1]) > maximum - minimum + 1:
+                return False
+        if base == "*":
+            continue
+        if "-" in base:
+            bounds = base.split("-")
+            if len(bounds) != 2 or not all(bound.isdigit() for bound in bounds):
+                return False
+            start, end = map(int, bounds)
+            if start < minimum or end > maximum or start > end:
+                return False
+        elif base.isdigit():
+            value = int(base)
+            if value < minimum or value > maximum:
+                return False
+        else:
+            return False
+    return True
+
+
+def _is_valid_cron_expression(expression: str) -> bool:
+    fields = expression.split()
+    if len(fields) != 5:
+        return False
+    limits = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+    return all(
+        _valid_cron_field(field, minimum, maximum)
+        for field, (minimum, maximum) in zip(fields, limits, strict=True)
+    )
+
+
+def _validate_iso_datetime(value: str | None, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > 40:
+        raise ValueError(f"{field_name} precisa ser uma data ISO 8601 válida.")
+    try:
+        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field_name} precisa ser uma data ISO 8601 válida.") from exc
+    if parsed.tzinfo is None:
+        raise ValueError(f"{field_name} precisa incluir fuso horário.")
+    return parsed.isoformat()
+
 
 # Padrões sensíveis que NUNCA devem ser armazenados em texto plano
 SENSITIVE_PATTERNS = (
@@ -41,6 +118,14 @@ SENSITIVE_PATTERNS = (
     re.compile(r"\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b"),  # Cartão de crédito
     re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"),  # CPF
 )
+SENSITIVE_TEXT_PATTERNS = (
+    re.compile(r"(?i)\b(?:senha|password|passwd|pwd|api[_-]?key|access[_-]?token|refresh[_-]?token|secret)\s*[:=]\s*\S+"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{16,}"),
+    re.compile(r"\b(?:sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,})\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    re.compile(r"\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b"),
+    re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"),
+)
 
 
 class InvalidWorkspaceError(ValueError):
@@ -49,7 +134,7 @@ class InvalidWorkspaceError(ValueError):
 
 
 class MemoryManager:
-    CURRENT_SCHEMA_VERSION = 7
+    CURRENT_SCHEMA_VERSION = 8
 
     def __init__(self, db_path: Path | None = None) -> None:
         self.db_path = db_path or DEFAULT_DB_PATH
@@ -442,6 +527,56 @@ class MemoryManager:
                 conn.commit()
                 LOGGER.info("Migração v7 aplicada: tabela de resumos progressivos de conversas.")
 
+            # Migração v8 (JARVIS 4.0: Lições Aprendidas e Agendador de Tarefas Proativo)
+            if current_version < 8:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS learned_lessons (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        workspace TEXT NOT NULL DEFAULT 'personal',
+                        category TEXT NOT NULL,
+                        error_pattern TEXT NOT NULL,
+                        root_cause TEXT NOT NULL,
+                        solution TEXT NOT NULL,
+                        confidence REAL DEFAULT 1.0,
+                        times_applied INTEGER DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_learned_lessons_ws_cat "
+                    "ON learned_lessons(workspace, category)"
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS scheduled_tasks (
+                        task_id TEXT PRIMARY KEY,
+                        workspace TEXT NOT NULL DEFAULT 'personal',
+                        title TEXT NOT NULL,
+                        cron_or_interval TEXT NOT NULL,
+                        action_type TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        enabled INTEGER DEFAULT 1,
+                        last_run_at TEXT,
+                        next_run_at TEXT,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_ws "
+                    "ON scheduled_tasks(workspace, enabled)"
+                )
+                cur.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (8, ?)",
+                    (datetime.datetime.now().isoformat(),),
+                )
+                conn.commit()
+                LOGGER.info("Migração v8 aplicada: lições aprendidas e agendador proativo.")
+
             # Verifica disponibilidade do FTS5
             try:
                 cur.execute("SELECT 1 FROM memories_fts LIMIT 1")
@@ -752,6 +887,311 @@ class MemoryManager:
             )
             row = cur.fetchone()
             return str(row["summary"]) if row else None
+
+    def record_learned_lesson(
+        self,
+        category: str,
+        error_pattern: str,
+        root_cause: str,
+        solution: str,
+        workspace: str = "personal",
+        confidence: float = 1.0,
+    ) -> dict[str, Any]:
+        """Registra uma lição aprendida (diagnóstico e correção de falha) no SQLite."""
+        ws = self.normalize_workspace(workspace)
+        if not isinstance(category, str) or not re.fullmatch(r"[a-z0-9_-]{2,32}", category.strip().lower()):
+            raise ValueError("category deve conter 2 a 32 caracteres alfanuméricos, hífen ou underscore.")
+        if not all(isinstance(value, str) for value in (error_pattern, root_cause, solution)):
+            raise TypeError("error_pattern, root_cause e solution precisam ser strings.")
+        clean_cat = category.strip().lower()
+        clean_pat = error_pattern.strip()
+        clean_cause = root_cause.strip()
+        clean_sol = solution.strip()
+        if not clean_pat or len(clean_pat) > 500:
+            raise ValueError("error_pattern deve conter de 1 a 500 caracteres.")
+        if not clean_cause or len(clean_cause) > 1000:
+            raise ValueError("root_cause deve conter de 1 a 1.000 caracteres.")
+        if not clean_sol or len(clean_sol) > 2000:
+            raise ValueError("solution deve conter de 1 a 2.000 caracteres.")
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+            raise ValueError("confidence deve estar entre 0 e 1.")
+        if _contains_sensitive_data([clean_pat, clean_cause, clean_sol]):
+            return {"success": False, "action": "rejected_sensitive_data"}
+        now = datetime.datetime.now().isoformat()
+
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            # Verifica se padrão semelhante já existe para incrementar times_applied
+            cur.execute(
+                """
+                SELECT id, times_applied FROM learned_lessons
+                WHERE workspace = ? AND category = ? AND error_pattern = ?
+                """,
+                (ws, clean_cat, clean_pat),
+            )
+            row = cur.fetchone()
+            if row:
+                lesson_id = row["id"]
+                times = (row["times_applied"] or 1) + 1
+                cur.execute(
+                    """
+                    UPDATE learned_lessons
+                    SET times_applied = ?, solution = ?, root_cause = ?, confidence = MAX(confidence, ?), updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (times, clean_sol, clean_cause, float(confidence), now, lesson_id),
+                )
+                conn.commit()
+                return {"success": True, "action": "updated", "id": lesson_id, "times_applied": times}
+
+            cur.execute(
+                """
+                INSERT INTO learned_lessons (
+                    workspace, category, error_pattern, root_cause, solution,
+                    confidence, times_applied, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (ws, clean_cat, clean_pat, clean_cause, clean_sol, confidence, now, now),
+            )
+            conn.commit()
+            return {"success": True, "action": "created", "id": cur.lastrowid, "times_applied": 1}
+
+    def find_learned_lessons(
+        self,
+        category: str | None = None,
+        query: str | None = None,
+        workspace: str = "personal",
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Recupera lições aprendidas anteriores para evitar repetição de erros conhecidos."""
+        ws = self.normalize_workspace(workspace)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit deve estar entre 1 e 100.")
+        clauses = ["workspace = ?"]
+        params: list[Any] = [ws]
+
+        if category:
+            if not isinstance(category, str) or not re.fullmatch(r"[a-z0-9_-]{2,32}", category.strip().lower()):
+                raise ValueError("category inválida.")
+            clauses.append("category = ?")
+            params.append(category.strip().lower())
+
+        if query:
+            if not isinstance(query, str) or len(query) > 200:
+                raise ValueError("query deve conter até 200 caracteres.")
+            clean_query = query.strip()
+            if clean_query:
+                clauses.append("(error_pattern LIKE ? OR root_cause LIKE ? OR solution LIKE ?)")
+                wild = f"%{clean_query}%"
+                params.extend([wild, wild, wild])
+
+        sql = f"""
+            SELECT id, workspace, category, error_pattern, root_cause, solution, confidence, times_applied, created_at
+            FROM learned_lessons
+            WHERE {" AND ".join(clauses)}
+            ORDER BY times_applied DESC, updated_at DESC
+            LIMIT ?
+        """
+        params.append(limit)
+
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, params)
+            return [dict(r) for r in cur.fetchall()]
+
+    def schedule_task(
+        self,
+        task_id: str,
+        title: str,
+        cron_or_interval: str,
+        action_type: str,
+        payload: dict[str, Any] | None = None,
+        workspace: str = "personal",
+        next_run_at: str | None = None,
+    ) -> bool:
+        """Agenda uma tarefa recorrente ou pontual no assistente."""
+        ws = self.normalize_workspace(workspace)
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-z0-9_-]{3,64}", task_id.strip().lower()):
+            raise ValueError("task_id deve conter 3 a 64 caracteres alfanuméricos, hífen ou underscore.")
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > 200:
+            raise ValueError("title deve conter de 1 a 200 caracteres.")
+        if not isinstance(cron_or_interval, str) or len(cron_or_interval.strip()) > 100:
+            raise ValueError("cron_or_interval inválido.")
+        clean_schedule = cron_or_interval.strip()
+        interval_match = re.fullmatch(r"every:([1-9][0-9]{0,3})(s|m|h|d)", clean_schedule)
+        at_match = re.fullmatch(r"at:(.+)", clean_schedule)
+        cron_match = _is_valid_cron_expression(clean_schedule)
+        if not (interval_match or at_match or cron_match):
+            raise ValueError("Use every:5m, at:ISO-8601 ou uma expressão cron de cinco campos.")
+        if action_type not in {"notify", "remind", "check_condition", "backup_memory_database", "system_maintenance", "maintenance"}:
+            raise ValueError("action_type precisa ser notify, remind, check_condition ou tarefa de manutencao.")
+        if payload is not None and not isinstance(payload, dict):
+            raise TypeError("payload precisa ser um objeto.")
+        clean_payload = payload or {}
+        if _contains_sensitive_data([title, clean_schedule, action_type, clean_payload]):
+            return False
+        payload_str = json.dumps(clean_payload, ensure_ascii=False, separators=(",", ":"))
+        if len(payload_str.encode("utf-8")) > 4096:
+            raise ValueError("payload excede o limite de 4 KB.")
+        clean_next_run = _validate_iso_datetime(next_run_at, "next_run_at")
+        if at_match:
+            scheduled_at = _validate_iso_datetime(at_match.group(1), "at")
+            if clean_next_run is not None and clean_next_run != scheduled_at:
+                raise ValueError("next_run_at deve corresponder ao horário definido em at:.")
+            clean_next_run = scheduled_at
+        elif clean_next_run is None:
+            raise ValueError("Tarefas recorrentes precisam informar next_run_at com fuso horário.")
+        if interval_match:
+            amount = int(interval_match.group(1))
+            unit_seconds = {"s": 1, "m": 60, "h": 3600, "d": 86400}[interval_match.group(2)]
+            if amount * unit_seconds > 31_536_000:
+                raise ValueError("Intervalo máximo permitido é de 365 dias.")
+        clean_id = task_id.strip().lower()
+        now = datetime.datetime.now().isoformat()
+
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO scheduled_tasks (
+                    task_id, workspace, title, cron_or_interval, action_type,
+                    payload_json, enabled, next_run_at, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                ON CONFLICT(task_id) DO UPDATE SET
+                    title = excluded.title,
+                    cron_or_interval = excluded.cron_or_interval,
+                    action_type = excluded.action_type,
+                    payload_json = excluded.payload_json,
+                    next_run_at = excluded.next_run_at,
+                    enabled = 1,
+                    last_run_at = NULL,
+                    updated_at = excluded.updated_at
+                WHERE scheduled_tasks.workspace = excluded.workspace
+                """,
+                (clean_id, ws, title.strip(), clean_schedule, action_type, payload_str, clean_next_run, now, now),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_scheduled_tasks(
+        self,
+        workspace: str = "personal",
+        enabled_only: bool = True,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Lista tarefas agendadas apenas no workspace selecionado."""
+        if not isinstance(enabled_only, bool):
+            raise TypeError("enabled_only precisa ser booleano.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit deve estar entre 1 e 500.")
+        ws = self.normalize_workspace(workspace or "personal")
+        clauses = ["workspace = ?"]
+        params: list[Any] = [ws]
+
+        if enabled_only:
+            clauses.append("enabled = 1")
+
+        where = f"WHERE {' AND '.join(clauses)}"
+        sql = f"""
+            SELECT task_id, workspace, title, cron_or_interval, action_type, payload_json, enabled, last_run_at, next_run_at
+            FROM scheduled_tasks
+            {where}
+            ORDER BY next_run_at ASC, updated_at DESC
+            LIMIT ?
+        """
+        params.append(limit)
+
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, params)
+            rows = []
+            for r in cur.fetchall():
+                d = dict(r)
+                d["payload"] = json.loads(d["payload_json"]) if d.get("payload_json") else {}
+                rows.append(d)
+            return rows
+
+    def update_task_run(
+        self,
+        task_id: str,
+        next_run_at: str | None = None,
+        workspace: str = "personal",
+    ) -> bool:
+        """Registra execução somente dentro do workspace informado."""
+        ws = self.normalize_workspace(workspace)
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-z0-9_-]{3,64}", task_id.strip().lower()):
+            raise ValueError("task_id inválido.")
+        clean_next_run = _validate_iso_datetime(next_run_at, "next_run_at")
+        now = datetime.datetime.now().isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            clean_id = task_id.strip().lower()
+            cur.execute(
+                "SELECT cron_or_interval FROM scheduled_tasks WHERE task_id = ? AND workspace = ?",
+                (clean_id, ws),
+            )
+            existing = cur.fetchone()
+            if existing is None:
+                return False
+            one_shot = str(existing["cron_or_interval"]).startswith("at:")
+            if one_shot and clean_next_run is not None:
+                raise ValueError("Tarefas at: são pontuais e não podem receber próxima execução.")
+            if not one_shot and clean_next_run is None:
+                raise ValueError("Tarefas recorrentes precisam receber a próxima execução.")
+            cur.execute(
+                """
+                UPDATE scheduled_tasks
+                SET last_run_at = ?, next_run_at = ?,
+                    enabled = CASE WHEN cron_or_interval LIKE 'at:%' THEN 0 ELSE enabled END,
+                    updated_at = ?
+                WHERE task_id = ? AND workspace = ?
+                """,
+                (now, clean_next_run, now, clean_id, ws),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def set_scheduled_task_enabled(
+        self,
+        task_id: str,
+        enabled: bool,
+        workspace: str = "personal",
+    ) -> bool:
+        """Ativa ou pausa uma tarefa agendada sem alterar seu workspace."""
+        ws = self.normalize_workspace(workspace)
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-z0-9_-]{3,64}", task_id.strip().lower()):
+            raise ValueError("task_id inválido.")
+        if not isinstance(enabled, bool):
+            raise TypeError("enabled precisa ser booleano.")
+        now = datetime.datetime.now().isoformat()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE scheduled_tasks
+                SET enabled = ?, updated_at = ?
+                WHERE task_id = ? AND workspace = ?
+                """,
+                (int(enabled), now, task_id.strip().lower(), ws),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def delete_scheduled_task(self, task_id: str, workspace: str = "personal") -> bool:
+        """Remove uma tarefa apenas do workspace proprietário."""
+        ws = self.normalize_workspace(workspace)
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-z0-9_-]{3,64}", task_id.strip().lower()):
+            raise ValueError("task_id inválido.")
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "DELETE FROM scheduled_tasks WHERE task_id = ? AND workspace = ?",
+                (task_id.strip().lower(), ws),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def search_memories(
         self,

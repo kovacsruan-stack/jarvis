@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useStore, accentFor, type Phase } from '../store'
 import { Suggestions } from './Suggestions'
-import { BladeSweep, Blades } from './Blades'
+import { BladeSweep } from './BladeSweep'
+const Blades = lazy(() => import('./Blades').then(({ Blades }) => ({ default: Blades })))
 import { Effects } from './Effects'
 const Pointer = lazy(() => import('./Pointer').then(({ Pointer }) => ({ default: Pointer })))
 const GestureGuide = lazy(() => import('./GestureGuide').then(({ GestureGuide }) => ({ default: GestureGuide })))
@@ -158,6 +159,7 @@ export function Hud() {
   const bootNote = useStore((s) => s.bootNote)
   const gestures = useStore((s) => s.gestures)
   const looking = useStore((s) => s.looking)
+  const hasBlades = useStore((s) => s.blades.length > 0)
   const ui = useStore((s) => s.ui)
 
   // accentFor folds JARVIS's overrides in over the phase colour, so one
@@ -304,7 +306,11 @@ export function Hud() {
           the model had to make on grounds it could not know. Everything renders
           here now; Panels.tsx is unmounted rather than deleted so the design
           system it documents stays findable. */}
-      <Blades />
+      {hasBlades && (
+        <Suspense fallback={null}>
+          <Blades />
+        </Suspense>
+      )}
 
       {ui.chrome.suggestions && <Suggestions />}
 

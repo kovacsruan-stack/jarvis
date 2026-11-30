@@ -141,6 +141,13 @@ export function decideTool(name, allowWrites = false) {
       'browser-use', 'browser_use', 'composio',
     ])
     if (pendingExternalControllers.has(server)) return false
+    // Plugins execute arbitrary in-process handlers. Their namespace is always
+    // behind the explicit machine-level write switch, never the built-in bypass.
+    if (server.startsWith('jarvis_plugin_')) return allowWrites
+    if (server === 'jarvis_self_coding') {
+      const readOnlySelfCodingTools = new Set(['read_file_range', 'get_code_diff', 'run_sandbox_quality_gate'])
+      return readOnlySelfCodingTools.has(mcpToolOf(name)) || allowWrites
+    }
     // The HUD, and the interface controls beside it. Both run in this process
     // and draw on our own screen, so neither is something to withhold —
     // without them JARVIS has no display at all. They also have to be named
@@ -312,7 +319,15 @@ export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
   const localTool = localServer === 'jarvis' ? mcpToolOf(name) : null
   const taskMutation = localTool === 'manage_tasks' &&
     input?.action !== undefined && input.action !== 'list'
-  const localWrite = taskMutation || ['export_report', 'open_app'].includes(localTool)
+  const localWrite = taskMutation || [
+    'export_report',
+    'open_app',
+    'create_evolution_sandbox',
+    'apply_code_patch',
+    'scaffold_project',
+    'propose_evolution',
+    'discard_evolution_sandbox',
+  ].includes(localTool)
 
   if (!allowWrites && localWrite) {
     return {

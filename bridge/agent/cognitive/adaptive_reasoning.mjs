@@ -5,7 +5,11 @@
 
 export class AdaptiveReasoningEngine {
   constructor(options = {}) {
-    this.minConfidenceThreshold = options.minConfidenceThreshold || 0.65;
+    const threshold = options.minConfidenceThreshold ?? 0.65;
+    if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+      throw new RangeError('minConfidenceThreshold deve ser um número entre 0 e 1.');
+    }
+    this.minConfidenceThreshold = threshold;
   }
 
   /**
@@ -159,13 +163,28 @@ export class AdaptiveReasoningEngine {
    * @param {object} params
    * @returns {object}
    */
-  computeConfidence({ provider, toolUsed, selfReflectionScore, claimGuardResult, deterministic = false }) {
-    if (deterministic) {
+  computeConfidence({ provider, toolUsed, selfReflectionScore, claimGuardResult, contradictionResult, deterministic = false }) {
+    const conflicts = Array.isArray(contradictionResult?.conflicts)
+      ? contradictionResult.conflicts
+      : []
+    const hasContradiction = contradictionResult?.hasContradiction === true || conflicts.length > 0
+    const severities = conflicts.map((conflict) => conflict?.severity)
+    const contradictionPenalty = !hasContradiction
+      ? 0
+      : severities.includes('CRITICAL')
+        ? 0.5
+        : severities.includes('HIGH')
+          ? 0.3
+          : severities.includes('MEDIUM')
+            ? 0.15
+            : 0.2
+
+    if (deterministic && !hasContradiction) {
       return {
         score: 1.0,
         level: 'CERTAIN',
-        explanation: 'Resultado obtido por calculo ou fonte deterministica 100% verificada.'
-      };
+        explanation: 'Resultado obtido por cálculo ou fonte determinística verificada.'
+      }
     }
 
     const baseScore = Number.isFinite(selfReflectionScore) ? selfReflectionScore : 0.85;
@@ -184,6 +203,7 @@ export class AdaptiveReasoningEngine {
       score -= 0.05;
     }
 
+    score -= contradictionPenalty
     score = Math.max(0.1, Math.min(1, score));
     let level = 'HIGH';
     if (score < 0.5) level = 'LOW';
@@ -192,7 +212,9 @@ export class AdaptiveReasoningEngine {
     return {
       score: Number(score.toFixed(2)),
       level,
-      explanation: `Confianca ${level} (score: ${score.toFixed(2)}) com base em reflexao e validacao de ferramentas.`
+      explanation: hasContradiction
+        ? 'Confianca ' + level + ' (score: ' + score.toFixed(2) + '); resposta contém ' + (conflicts.length || 1) + ' conflito(s) com evidências conhecidas.'
+        : 'Confianca ' + level + ' (score: ' + score.toFixed(2) + ') com base em reflexao e validacao de ferramentas.'
     };
   }
 }

@@ -180,3 +180,13 @@ test('TaskQueue: propaga cancelamento de tarefa ativa e mantém a fila saudável
   assert.equal(queue.getStats().activeWorkers, 0)
 })
 
+test('ResponseCache valida limites e recusa entradas excessivas ou não serializáveis', () => {
+  assert.throws(() => new ResponseCache({ maxEntries: 0 }), /maxEntries/)
+  assert.throws(() => new ResponseCache({ defaultTtlMs: Number.NaN }), /defaultTtlMs/)
+  const cache = new ResponseCache({ maxEntries: 2, maxValueBytes: 128 })
+  assert.throws(() => cache.set('invalid-ttl', 'x', 0), /ttlMs/)
+  assert.equal(cache.set('oversized', 'x'.repeat(256)), false)
+  const cyclic = {}
+  cyclic.self = cyclic
+  assert.equal(cache.set('cyclic', cyclic), false)
+})
