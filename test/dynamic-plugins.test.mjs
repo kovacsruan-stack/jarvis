@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { DynamicPluginManager } from '../bridge/agent/plugins/dynamic_plugin_manager.mjs';
+import { DynamicPluginManager, createPluginToolDefinitions } from '../bridge/agent/plugins/dynamic_plugin_manager.mjs';
 import { ToolRegistry } from '../bridge/agent/tools.mjs';
 import { z } from 'zod';
 
@@ -111,4 +111,20 @@ test('DynamicPluginManager: exige write mode e valida argumentos antes de execut
   assert.equal(valid.isError, false)
   assert.equal(valid.content, 'ok')
   assert.equal(executed, true)
+})
+
+test('createPluginToolDefinitions: exporta definições de ferramentas funcionais', async () => {
+  const toolRegistry = new ToolRegistry({ allowWrites: true })
+  const manager = new DynamicPluginManager({ toolRegistry, pluginsDir: testDir })
+  const defs = createPluginToolDefinitions(manager)
+
+  assert.equal(defs.length, 2)
+  assert.equal(defs[0].name, 'list_active_plugins')
+  assert.equal(defs[1].name, 'unload_plugin')
+
+  const listRes = await defs[0].handler({})
+  assert.deepEqual(listRes, { plugins: [] })
+
+  const unloadRes = await defs[1].handler({ pluginName: 'inexistente' })
+  assert.equal(unloadRes.success, false)
 })

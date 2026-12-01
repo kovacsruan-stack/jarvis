@@ -169,3 +169,8 @@ test('an occupied port is reported plainly and exits non-zero', async () => {
   assert.equal(code, 1)
   assert.match(log, /already in use/)
 })
+
+test('exposes read-only /api/evolution telemetry on loopback and blocks foreign Host', async () => {
+  assert.equal(await get(bridge.port, '/api/evolution', { host: `attacker.example:${bridge.port}` }), 403)
+  assert.equal(await get(bridge.port, '/api/evolution', { host: `127.0.0.1:${bridge.port}` }), 200)
+})

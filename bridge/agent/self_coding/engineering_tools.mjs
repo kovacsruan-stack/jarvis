@@ -278,6 +278,107 @@ export class EngineeringTools {
     }
   }
 
+  async generatePluginScaffold({
+    sandboxId,
+    pluginName,
+    description,
+    toolName = 'run_action',
+    toolDescription = 'Executa a funcionalidade principal do plugin.',
+  }) {
+    if (!this.sandboxManager || typeof sandboxId !== 'string' || !sandboxId.trim()) {
+      throw new Error('[SecurityViolation] generate_plugin_scaffold exige sandboxId ativo; nunca cria plugins fora da sandbox.')
+    }
+    if (typeof pluginName !== 'string' || !/^[a-z0-9_]{3,32}$/.test(pluginName)) {
+      throw new Error('pluginName deve conter de 3 a 32 caracteres minúsculos, números ou sublinhados.')
+    }
+    if (typeof toolName !== 'string' || !/^[a-z0-9_]{2,40}$/.test(toolName)) {
+      throw new Error('toolName deve conter de 2 a 40 caracteres minúsculos, números ou sublinhados.')
+    }
+    const cleanDesc = String(description || '').trim().slice(0, 300)
+    if (!cleanDesc) {
+      throw new Error('description do plugin é obrigatória.')
+    }
+    const cleanToolDesc = String(toolDescription || '').trim().slice(0, 300) || 'Ação do plugin.'
+
+    const pluginDir = path.posix.join('plugins', pluginName)
+    const pluginSource = [
+      "import { z } from 'zod'",
+      '',
+      `export const ${pluginName}Plugin = {`,
+      `  name: ${JSON.stringify(pluginName)},`,
+      `  description: ${JSON.stringify(cleanDesc)},`,
+      "  version: '0.1.0',",
+      "  author: 'JARVIS Self-Coding Sandbox',",
+      '  tools: [',
+      '    {',
+      `      name: ${JSON.stringify(toolName)},`,
+      `      description: ${JSON.stringify(cleanToolDesc)},`,
+      '      inputSchema: z.object({',
+      "        input: z.string().min(1).max(2000).describe('Entrada para processamento'),",
+      '      }),',
+      '      handler: async ({ input }) => ({',
+      '        ok: true,',
+      `        plugin: ${JSON.stringify(pluginName)},`,
+      `        tool: ${JSON.stringify(toolName)},`,
+      '        result: input.trim(),',
+      '      }),',
+      '    },',
+      '  ],',
+      '}',
+      '',
+    ].join('\n')
+
+    const testSource = [
+      "import test from 'node:test'",
+      "import assert from 'node:assert/strict'",
+      `import { ${pluginName}Plugin } from './index.mjs'`,
+      '',
+      `test('${pluginName}: valida estrutura e executa ${toolName}', async () => {`,
+      `  assert.equal(${pluginName}Plugin.name, ${JSON.stringify(pluginName)})`,
+      `  assert.equal(${pluginName}Plugin.tools.length, 1)`,
+      `  const res = await ${pluginName}Plugin.tools[0].handler({ input: 'teste' })`,
+      '  assert.equal(res.ok, true)',
+      "  assert.equal(res.result, 'teste')",
+      '})',
+      '',
+    ].join('\n')
+
+    const plannedFiles = [
+      { relativePath: path.posix.join(pluginDir, 'index.mjs'), content: pluginSource },
+      { relativePath: path.posix.join(pluginDir, `${pluginName}.test.mjs`), content: testSource },
+    ]
+
+    for (const file of plannedFiles) {
+      try {
+        await this.sandboxManager.readSandboxFile(sandboxId, file.relativePath)
+        throw new Error(`Arquivo de plugin já existe na sandbox: ${file.relativePath}`)
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }
+
+    const createdFiles = []
+    for (const file of plannedFiles) {
+      await this.sandboxManager.applyCodeChange({
+        sandboxId,
+        relativePath: file.relativePath,
+        content: file.content,
+      })
+      createdFiles.push(file.relativePath)
+    }
+
+    return {
+      success: true,
+      pluginName,
+      toolName,
+      sandboxId,
+      directory: pluginDir,
+      createdFiles,
+      isolated: true,
+      requiresR2ApprovalToLoad: true,
+    }
+  }
+
   async getCodeDiff({ relativePath, proposedContent, sandboxId = null }) {
     if (typeof proposedContent !== 'string' ||
         Buffer.byteLength(proposedContent, 'utf8') > this.maxWriteBytes) {
@@ -413,4 +514,71 @@ export function createEngineeringToolDefinitions(options = {}) {
       handler: async (args) => eng.getCodeDiff(args),
     },
   ]
+}
+
+/**
+ * Ferramentas de leitura pura para inspecionar sandboxes e propostas de evolução ativas.
+ */
+export function createEvolutionInspectionToolDefinitions(sandboxManager) {
+  if (!sandboxManager) return []
+  return [
+    {
+      name: 'list_evolution_sandboxes',
+      description: 'Lista todas as sandboxes de evolução ativas, arquivos modificados e status do quality gate estático.',
+      inputSchema: z.object({}),
+      handler: async () => ({
+        sandboxes: sandboxManager.listActiveSandboxes().map((sb) => ({
+          sandboxId: sb.sandboxId,
+          taskName: sb.taskName,
+          branchName: sb.suggestedBranchName,
+          status: sb.status,
+          createdAt: sb.createdAt,
+          modifiedFilesCount: sb.modifiedFiles.length,
+          modifiedFiles: sb.modifiedFiles,
+          staticAuditClean: sb.qualityGate?.staticAudit?.clean ?? null,
+          hasProposal: Boolean(sb.proposal),
+        })),
+      }),
+    },
+    {
+      name: 'inspect_sandbox_proposal',
+      description: 'Inspeciona os detalhes completos de uma sandbox específica, seu relatório de auditoria estática e proposta R2.',
+      inputSchema: z.object({
+        sandboxId: z.string().min(1).max(128).describe('Identificador da sandbox'),
+      }),
+      handler: async ({ sandboxId }) => {
+        const detail = sandboxManager.getProposal(sandboxId)
+        if (!detail) return { found: false, sandboxId }
+        return { found: true, ...detail }
+      },
+    },
+    {
+      name: 'get_sandbox_review_bundle',
+      description: 'Gera um pacote completo de revisão humana (arquivos criados/modificados, prévia, auditoria estática e checklist R2) de uma sandbox ativa.',
+      inputSchema: z.object({
+        sandboxId: z.string().min(1).max(128).describe('Identificador da sandbox'),
+      }),
+      handler: async ({ sandboxId }) => sandboxManager.buildPatchReviewBundle(sandboxId),
+    },
+  ]
+}
+
+/**
+ * Ferramenta isolada em sandbox para gerar scaffold de novos plugins Zod + testes unitários.
+ */
+export function createPluginScaffoldToolDefinition(options = {}) {
+  const sandboxManager = options.sandboxManager
+  const eng = new EngineeringTools({ ...options, sandboxManager })
+  return {
+    name: 'generate_plugin_scaffold',
+    description: 'Gera a estrutura de um novo plugin compatível com DynamicPluginManager (index.mjs + teste) exclusivamente dentro de uma sandbox isolada.',
+    inputSchema: z.object({
+      sandboxId: z.string().min(1).max(128),
+      pluginName: z.string().regex(/^[a-z0-9_]{3,32}$/),
+      description: z.string().min(3).max(300),
+      toolName: z.string().regex(/^[a-z0-9_]{2,40}$/).default('run_action'),
+      toolDescription: z.string().min(3).max(300).default('Executa a ação principal do plugin.'),
+    }),
+    handler: async (args) => eng.generatePluginScaffold(args),
+  }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
+import { BRIDGE_HTTP_URL } from '../config'
 
 /**
  * The "why can't he hear me / why can't I hear him" panel.
@@ -44,6 +45,15 @@ type TtsDiag = {
   lastText: string
 }
 
+type EvolutionDiag = {
+  version?: string
+  scheduler?: { running: boolean; jobsCount: number }
+  evolution?: { activeSandboxesCount: number; proposalsCount: number }
+  plugins?: { activeCount: number }
+  providers?: Record<string, { available?: boolean; circuit?: string }>
+  recentAlerts?: Array<{ type: string; level: string; message: string }>
+}
+
 const MODE_LABELS: Record<string, string> = {
   wake: 'ativação',
   command: 'comando',
@@ -78,6 +88,7 @@ function Row({ k, v, bad }: { k: string; v: string; bad?: boolean }) {
 export function Diagnostics() {
   const [open, setOpen] = useState(false)
   const [, tick] = useState(0)
+  const [evolution, setEvolution] = useState<EvolutionDiag | null>(null)
   const phase = useStore((s) => s.phase)
 
   useEffect(() => {
@@ -97,6 +108,25 @@ export function Diagnostics() {
     if (!open) return
     const id = setInterval(() => tick((n) => n + 1), 250)
     return () => clearInterval(id)
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    const load = () => {
+      fetch(`${BRIDGE_HTTP_URL}/api/evolution`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: EvolutionDiag | null) => {
+          if (alive && data) setEvolution(data)
+        })
+        .catch(() => {})
+    }
+    load()
+    const id = setInterval(load, 3000)
+    return () => {
+      alive = false
+      clearInterval(id)
+    }
   }, [open])
 
   if (!open) return null
@@ -147,6 +177,39 @@ export function Diagnostics() {
       <Row k="falhas" v={String(t.failures ?? 0)} bad={(t.failures ?? 0) > 0} />
       <Row k="fallbacks na nuvem" v={String(t.rescued ?? 0)} />
       <Row k="erro" v={t.lastError || '—'} bad={Boolean(t.lastError)} />
+
+      <div className="diag-sec">EVOLUÇÃO & AUTONOMIA (4.0)</div>
+      <Row
+        k="scheduler proativo"
+        v={evolution?.scheduler?.running ? `ativo (${evolution.scheduler.jobsCount} jobs)` : 'aguardando'}
+      />
+      <Row
+        k="sandboxes / propostas R2"
+        v={`${evolution?.evolution?.activeSandboxesCount ?? 0} / ${evolution?.evolution?.proposalsCount ?? 0}`}
+      />
+      <Row
+        k="plugins dinâmicos"
+        v={String(evolution?.plugins?.activeCount ?? 0)}
+      />
+      <Row
+        k="provedores online"
+        v={
+          evolution?.providers
+            ? Object.entries(evolution.providers)
+                .filter(([, st]) => st?.available)
+                .map(([name]) => name)
+                .join(', ') || 'nenhum'
+            : '—'
+        }
+      />
+      <Row
+        k="último alerta"
+        v={
+          evolution?.recentAlerts?.length
+            ? evolution.recentAlerts[evolution.recentAlerts.length - 1].message
+            : '—'
+        }
+      />
     </div>
   )
 }

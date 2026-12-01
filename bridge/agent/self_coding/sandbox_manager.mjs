@@ -7,6 +7,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { analyzeSandboxChanges } from './static_analyzer.mjs'
 
 const MAX_CHANGE_BYTES = 2 * 1024 * 1024
 const MAX_READ_BYTES = 5 * 1024 * 1024
@@ -344,11 +345,13 @@ export class SelfCodingSandboxManager {
 
   async runQualityGate({ sandboxId } = {}) {
     const sandbox = this._getActiveSandbox(sandboxId)
+    const staticAudit = await analyzeSandboxChanges(this, sandboxId)
     const result = {
       passed: false,
       lintPassed: null,
       testsPassed: null,
       buildPassed: null,
+      staticAudit,
       details: {
         reason: 'execution_isolation_not_configured',
         message: 'A sandbox de arquivos não isola processos. Executar npm scripts ou testes gerados poderia executar código arbitrário com as permissões do usuário; a verificação automática fica bloqueada até existir Windows Sandbox ou container restrito.',
@@ -371,12 +374,14 @@ export class SelfCodingSandboxManager {
     const proposal = {
       proposalId: 'prop_' + randomUUID(),
       sandboxId,
-      branchName: sandbox.branchName,
+      branchName: sandbox.suggestedBranchName,
       summary: String(summary || 'Proposta de evolução do JARVIS').slice(0, 500),
       modifiedFiles: [...sandbox.modifiedFiles],
       requiresR2Approval: true,
       readyForMerge: qualityGatePassed,
       manualReviewRequired: true,
+      staticAuditClean: sandbox.qualityGate?.staticAudit?.clean ?? null,
+      staticFindingsCount: sandbox.qualityGate?.staticAudit?.findingsCount ?? null,
       ...(qualityGatePassed ? {} : { blockedReason: 'quality_gate_not_passed' }),
       createdAt: new Date().toISOString(),
     }
@@ -385,11 +390,94 @@ export class SelfCodingSandboxManager {
     return proposal
   }
 
+  getProposal(sandboxId) {
+    const sandbox = this.activeSandboxes.get(sandboxId)
+    if (!sandbox) return null
+    return {
+      sandboxId: sandbox.sandboxId,
+      taskName: sandbox.taskName,
+      branchName: sandbox.suggestedBranchName,
+      status: sandbox.status,
+      createdAt: sandbox.createdAt,
+      modifiedFiles: [...sandbox.modifiedFiles],
+      qualityGate: sandbox.qualityGate,
+      proposal: sandbox.proposal || null,
+    }
+  }
+
+  async buildPatchReviewBundle(sandboxId) {
+    const sandbox = this._getActiveSandbox(sandboxId)
+    const staticAudit = sandbox.qualityGate?.staticAudit || await analyzeSandboxChanges(this, sandboxId)
+    const files = []
+    for (const relPath of sandbox.modifiedFiles.slice(0, 30)) {
+      const proposed = await this.readSandboxFile(sandboxId, relPath)
+      let existedInRepo = false
+      let originalBytes = 0
+      try {
+        const repoPath = path.resolve(this.repoRoot, relPath)
+        const rel = path.relative(this.repoRoot, repoPath)
+        if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+          const st = await fs.lstat(repoPath)
+          if (st.isFile() && !st.isSymbolicLink()) {
+            existedInRepo = true
+            originalBytes = st.size
+          }
+        }
+      } catch {
+        // Novo arquivo na sandbox.
+      }
+      files.push({
+        relativePath: relPath,
+        changeType: existedInRepo ? 'modified' : 'created',
+        originalBytes,
+        proposedBytes: Buffer.byteLength(proposed, 'utf8'),
+        preview: proposed.slice(0, 1200),
+        truncatedPreview: proposed.length > 1200,
+      })
+    }
+
+    return {
+      sandboxId: sandbox.sandboxId,
+      taskName: sandbox.taskName,
+      branchName: sandbox.suggestedBranchName,
+      requiresR2Approval: true,
+      manualReviewChecklist: [
+        'Verificar ausência de segredos ou credenciais literais.',
+        'Confirmar preservação da política FREE_ONLY_MODE ($0.00) e R0-R4.',
+        'Executar lint, testes unitários e build após revisão manual.',
+      ],
+      staticAudit,
+      filesCount: sandbox.modifiedFiles.length,
+      files,
+      generatedAt: new Date().toISOString(),
+    }
+  }
+
   listActiveSandboxes() {
     return [...this.activeSandboxes.values()].map((sandbox) => ({
       ...sandbox,
       modifiedFiles: [...sandbox.modifiedFiles],
     }))
+  }
+
+  async cleanupExpiredSandboxes(maxAgeMs = 24 * 60 * 60 * 1000) {
+    if (!Number.isInteger(maxAgeMs) || maxAgeMs < 1_000) {
+      throw new RangeError('maxAgeMs deve ser um inteiro >= 1000 ms.')
+    }
+    const now = Date.now()
+    const removed = []
+    for (const [sandboxId, sandbox] of [...this.activeSandboxes.entries()]) {
+      const createdAtMs = Date.parse(sandbox.createdAt)
+      if (Number.isFinite(createdAtMs) && now - createdAtMs >= maxAgeMs) {
+        try {
+          const res = await this.discardSandbox(sandboxId)
+          if (res.success) removed.push(sandboxId)
+        } catch {
+          // Mantém limpeza resiliente para não derrubar manutenção periódica.
+        }
+      }
+    }
+    return { removedCount: removed.length, removedIds: removed }
   }
 
   async discardSandbox(sandboxId) {

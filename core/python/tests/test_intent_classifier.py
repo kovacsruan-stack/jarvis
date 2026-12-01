@@ -139,3 +139,24 @@ def test_empty_and_unknown_queries(classifier: IntentClassifier) -> None:
 
     res2 = classifier.classify("   ")
     assert res2.intent == IntentType.UNKNOWN
+
+
+def test_jarvis_40_cognitive_intents(classifier: IntentClassifier) -> None:
+    dev = classifier.classify("programe um sistema de gestão de tarefas")
+    assert dev.intent == IntentType.SOFTWARE_ENGINEERING
+    assert dev.requires_llm is True
+    assert dev.requires_tool is True
+    assert dev.risk_level == RiskLevel.R2_RECOVERABLE_CHANGE
+    assert dev.latency_ms < 30.0
+
+    sched = classifier.classify("agende uma tarefa para backup semanal")
+    assert sched.intent == IntentType.TASK_SCHEDULING
+    assert sched.requires_tool is True
+    assert sched.risk_level == RiskLevel.R2_RECOVERABLE_CHANGE
+    assert sched.latency_ms < 30.0
+
+    plug = classifier.classify("listar plugins ativos no sistema")
+    assert plug.intent == IntentType.PLUGIN_MANAGEMENT
+    assert plug.requires_tool is True
+    assert plug.risk_level == RiskLevel.R1_REVERSIBLE_LOCAL
+    assert plug.latency_ms < 30.0

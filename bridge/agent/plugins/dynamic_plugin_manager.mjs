@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 
 const PLUGIN_NAME_PATTERN = /^[a-z0-9_]{3,32}$/
 const TOOL_NAME_PATTERN = /^[a-z0-9_]{2,40}$/
@@ -199,4 +200,29 @@ export class DynamicPluginManager {
       await fs.rm(temporaryFile, { force: true }).catch(() => {})
     }
   }
+}
+
+/**
+ * Cria definições Zod para gerenciamento de plugins dinâmicos pelo JARVIS
+ */
+export function createPluginToolDefinitions(pluginManager) {
+  if (!pluginManager) return []
+  return [
+    {
+      name: 'list_active_plugins',
+      description: 'Lista todos os plugins dinâmicos ativos e suas ferramentas registradas no JARVIS.',
+      inputSchema: z.object({}),
+      handler: async () => ({
+        plugins: pluginManager.listActivePlugins(),
+      }),
+    },
+    {
+      name: 'unload_plugin',
+      description: 'Descarrega um plugin ativo e remove com segurança suas ferramentas do registro.',
+      inputSchema: z.object({
+        pluginName: z.string().min(3).max(32).describe('Nome do plugin a ser descarregado'),
+      }),
+      handler: async ({ pluginName }) => pluginManager.unloadPlugin(pluginName),
+    },
+  ]
 }

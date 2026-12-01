@@ -171,3 +171,39 @@ test('JarvisAgentCoordinator libera ferramentas práticas para Developer, System
   assert.equal(coordinator.getAgent(SPECIALIZED_AGENT_TYPES.DEVELOPER).roleDescription.length > 0, true)
   assert.equal(coordinator.getAgent('unknown-agent'), null)
 })
+
+test('routeToSpecializedAgent e JarvisAgentCoordinator suportam intenções e ferramentas JARVIS 4.0', () => {
+  assert.equal(
+    routeToSpecializedAgent('Crie um plugin novo em sandbox para acompanhar hábitos'),
+    SPECIALIZED_AGENT_TYPES.DEVELOPER,
+  )
+  assert.equal(
+    routeToSpecializedAgent('Faça diagnóstico visual do frontend local'),
+    SPECIALIZED_AGENT_TYPES.DEVELOPER,
+  )
+  assert.equal(
+    routeToSpecializedAgent('Quero agendar tarefa periódica no scheduler'),
+    SPECIALIZED_AGENT_TYPES.PLANNER,
+  )
+
+  const coordinator = new JarvisAgentCoordinator()
+  const tools = [
+    { name: 'develop_software_feature' },
+    { name: 'generate_plugin_scaffold' },
+    { name: 'list_evolution_sandboxes' },
+    { name: 'inspect_sandbox_proposal' },
+    { name: 'inspect_local_web_app' },
+    { name: 'list_scheduled_tasks' },
+    { name: 'toggle_scheduled_task' },
+    { name: 'list_active_plugins' },
+  ]
+  const dev = coordinator.coordinateTurn({
+    userMessage: 'Execute auto-programação em sandbox para criar um plugin',
+    availableTools: tools,
+  })
+  assert.equal(dev.agentType, SPECIALIZED_AGENT_TYPES.DEVELOPER)
+  assert.ok(dev.filteredTools.some((t) => t.name === 'develop_software_feature'))
+  assert.ok(dev.filteredTools.some((t) => t.name === 'generate_plugin_scaffold'))
+  assert.ok(dev.filteredTools.some((t) => t.name === 'list_evolution_sandboxes'))
+  assert.ok(dev.filteredTools.some((t) => t.name === 'inspect_local_web_app'))
+})

@@ -1,17 +1,19 @@
-# JARVIS Desktop 3.0 — Catálogo Oficial de Ferramentas
+# JARVIS Desktop 4.0 — Catálogo Oficial de Ferramentas
 
 **Data:** 30 de Novembro de 2026  
 **Status:** Consolidado, Expandido e Auditado  
-**Total de Ferramentas Ativas no Núcleo e Bridge:** 40 ferramentas
+**Total de Ferramentas Registradas no Núcleo e Bridge:** 61 ferramentas
 
 ---
 
-## 1. Ferramentas do Núcleo Persistente (`jarvis_core` - 22 Ferramentas)
+## 1. Ferramentas do Núcleo Persistente (`jarvis_core` - 24 Ferramentas)
 
 | Ferramenta | Descrição | Risco | Modo |
 |---|---|---|---|
 | `get_memory_context` | Recupera contexto de memória recente e relevante para a intenção atual | R0 | Read-Only |
 | `search_memory` | Busca textual via FTS5 BM25 no workspace selecionado | R0 | Read-Only |
+| `find_learned_lessons` | Recupera soluções verificadas por categoria ou padrão de erro, com isolamento de workspace | R0 | Read-Only |
+| `record_learned_lesson` | Registra padrão, causa raiz e solução após aprovação R2 e filtro de dados sensíveis | R2 | Requer Aprovação |
 | `save_memory` | Grava fato, preferência ou projeto com importância de 1 a 10 | R2 | Requer Aprovação |
 | `list_memory` | Lista memórias do workspace ordenadas por importância e data | R0 | Read-Only |
 | `get_memory_stats` | Retorna contagens de memórias, fatos importantes e backups | R0 | Read-Only |
@@ -73,3 +75,45 @@
 - `Jarvis System`: recebe `network_diagnostic` e `get_activity_report`.
 - `Jarvis Planner`: recebe `manage_tasks` e `get_activity_report`.
 - Ferramentas sensíveis continuam limitadas por especialista e políticas R0-R4.
+
+## 4. Ferramentas de Engenharia em Sandbox (jarvis_self_coding — 10 Ferramentas)
+
+| Ferramenta | Descrição | Risco | Modo |
+|---|---|---|---|
+| create_evolution_sandbox | Cria snapshot do repositório em diretório temporário isolado por caminho | R2 | Modo de escrita |
+| run_sandbox_quality_gate | Executa auditoria estática (segredos, sintaxe, primitivas perigosas, FREE_ONLY_MODE) e mantém execução de scripts bloqueada sem isolamento de processos | R0 | Read-Only |
+| propose_evolution | Registra proposta para revisão manual R2 com resumo da auditoria estática; não cria branch nem executa merge | R2 | Modo de escrita |
+| discard_evolution_sandbox | Remove somente a sandbox identificada | R2 | Modo de escrita |
+| read_file_range | Lê intervalo limitado de linhas no repositório ou sandbox | R0 | Read-Only |
+| apply_code_patch | Aplica patch somente dentro de sandbox; exige sandboxId | R2 | Modo de escrita |
+| scaffold_project | Gera projetos Node ou FastAPI somente dentro de sandbox | R2 | Modo de escrita |
+| get_code_diff | Compara conteúdo proposto sem alterar arquivos | R0 | Read-Only |
+| generate_plugin_scaffold | Gera estrutura completa de plugin Zod (`index.mjs` + teste unitário) exclusivamente dentro de sandbox isolada | R2 | Modo de escrita |
+| develop_software_feature | Orquestra o pipeline autônomo de 3 fases (Arquitetura -> Implementação em Sandbox -> Auditoria Estática e Proposta R2) conectado ao executor real | R2 | Modo de escrita |
+
+## 5. Inspeção Arquitetural, Plugins e Agendador (jarvis_evolution / jarvis_plugins / jarvis_scheduler — 8 Ferramentas)
+
+| Ferramenta | Namespace | Descrição | Risco | Modo |
+|---|---|---|---|---|
+| list_evolution_sandboxes | `jarvis_evolution` | Lista sandboxes de evolução ativas, arquivos modificados e status da auditoria estática | R0 | Read-Only |
+| inspect_sandbox_proposal | `jarvis_evolution` | Inspeciona detalhes, quality gate e proposta R2 de uma sandbox específica | R0 | Read-Only |
+| get_sandbox_review_bundle | `jarvis_evolution` | Gera pacote de revisão humana (arquivos criados/modificados, prévia, auditoria estática e checklist R2) | R0 | Read-Only |
+| inspect_project_architecture | `jarvis_evolution` | Mapeia arquitetura do projeto (módulos por linguagem, símbolos exportados e dependências internas) | R0 | Read-Only |
+| list_active_plugins | `jarvis_plugins` | Lista plugins dinâmicos ativos e suas ferramentas registradas | R0 | Read-Only |
+| unload_plugin | `jarvis_plugins` | Descarrega plugin ativo e remove suas ferramentas com segurança | R2 | Modo de escrita |
+| list_scheduled_tasks | `jarvis_scheduler` | Lista tarefas proativas agendadas, intervalos e status | R0 | Read-Only |
+| toggle_scheduled_task | `jarvis_scheduler` | Habilita ou desabilita uma tarefa proativa agendada | R2 | Modo de escrita |
+
+## 6. Verificação Visual Local (jarvis — 1 Ferramenta)
+
+| Ferramenta | Descrição | Risco | Modo |
+|---|---|---|---|
+| inspect_local_web_app | Inspeciona apenas loopback, bloqueia redirects e limita a resposta a 2 MiB | R0 | Read-Only |
+
+### Serviços Compartilhados e Segurança de Execução (4.0)
+
+- `JarvisRuntimeServices`: gerencia `SelfCodingSandboxManager`, `ProactiveScheduler` (com limpeza automática de sandboxes >24h e broadcast de alertas proativos ao HUD via WebSocket) e endpoint somente leitura `/api/evolution`.
+- `DynamicPluginManager`: plugins em processo exigem aprovação explícita, schema Zod e write mode; não carrega código arbitrário de arquivos automaticamente.
+- `StaticAnalyzer`: auditoria estática sem execução detecta credenciais embutidas, `eval()`, `new Function()`, `shell=True`, violações de `FREE_ONLY_MODE`, JSON inválido e delimitadores desbalanceados.
+- `SoftwareEngineeringTeam`: orquestra arquitetura, desenvolvimento e auditoria via executor real; recusa execução simulada e nunca aplica merge automático sem revisão humana R2.
+- A sandbox atual isola arquivos, mas não processos do Windows. Por isso o quality gate não executa código gerado nem npm scripts; merge automático permanece bloqueado até existir isolamento real de processos (Windows Sandbox ou container restrito).

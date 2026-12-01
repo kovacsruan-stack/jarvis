@@ -23,11 +23,13 @@ test('2. Registro e integridade das 22 ferramentas MCP do jarvis_core', () => {
   const core = createLegacyCore()
   const regTools = core.server.instance?._registeredTools || core.server._registeredTools || {}
   const registeredTools = Object.keys(regTools)
-  assert.equal(registeredTools.length, 22, `Esperado 22 ferramentas, encontrado ${registeredTools.length}`)
+  assert.equal(registeredTools.length, 24, `Esperado 24 ferramentas, encontrado ${registeredTools.length}`)
 
   const expectedTools = [
     'get_memory_context',
     'search_memory',
+    'find_learned_lessons',
+    'record_learned_lesson',
     'save_memory',
     'list_memory',
     'get_memory_stats',
@@ -322,5 +324,96 @@ test('11. Integridade física do banco de dados SQLite', () => {
     }
   } finally {
     db.close()
+  }
+})
+
+test('Memória v8: registrar lição exige aprovação e a busca respeita workspace', async () => {
+  const core = createLegacyCore()
+  try {
+    const suffix = Date.now().toString(36)
+    const lesson = {
+      workspace: 'development',
+      category: 'node_runtime',
+      error_pattern: 'ERR_MODULE_NOT_FOUND_' + suffix,
+      root_cause: 'O módulo não estava listado nas dependências do projeto.',
+      solution: 'Adicionar a dependência declarada e validar o lockfile.',
+      confidence: 0.9,
+    }
+
+    const pending = await core.invoke('record_learned_lesson', lesson)
+    assert.equal(pending.requires_approval, true)
+    assert.ok(pending.approval_token)
+
+    const saved = await core.invoke('record_learned_lesson', {
+      ...lesson,
+      approval_token: pending.approval_token,
+    })
+    assert.equal(saved.success, true)
+    assert.equal(saved.action, 'created')
+
+    const found = await core.invoke('find_learned_lessons', {
+      workspace: 'development',
+      query: lesson.error_pattern,
+      limit: 5,
+    })
+    assert.equal(found.count, 1)
+    assert.equal(found.items[0].solution, lesson.solution)
+
+    const isolated = await core.invoke('find_learned_lessons', {
+      workspace: 'personal',
+      query: lesson.error_pattern,
+    })
+    assert.equal(isolated.count, 0)
+
+    const sensitive = await core.invoke('record_learned_lesson', {
+      ...lesson,
+      error_pattern: 'api_key=sk_live_1234567890abcdef',
+    })
+    assert.equal(sensitive.success, false)
+    assert.equal(sensitive.error, 'SENSITIVE_DATA_BLOCKED')
+  } finally {
+    await core.close()
+  }
+})
+
+test('Memória v8: agendamento persistente de tarefas exige R2, isola workspace e bloqueia segredos', async () => {
+  const core = createLegacyCore()
+  try {
+    const suffix = Date.now().toString(36)
+    const taskArgs = {
+      workspace: 'development',
+      task_id: 'check_builds_' + suffix,
+      title: 'Verificar integridade do build diário',
+      cron_or_interval: 'every:6h',
+      action_type: 'maintenance',
+      payload: { target: 'tests' },
+      next_run_at: '2026-12-01T08:00:00-03:00',
+    }
+
+    const pending = await core.invoke('schedule_task', taskArgs)
+    assert.equal(pending.requires_approval, true)
+    assert.ok(pending.approval_token)
+
+    const saved = await core.invoke('schedule_task', {
+      ...taskArgs,
+      approval_token: pending.approval_token,
+    })
+    assert.equal(saved.success, true)
+
+    const listed = await core.invoke('list_scheduled_tasks', { workspace: 'development' })
+    assert.ok(listed.items.some((t) => t.task_id === taskArgs.task_id))
+
+    const personal = await core.invoke('list_scheduled_tasks', { workspace: 'personal' })
+    assert.equal(personal.items.some((t) => t.task_id === taskArgs.task_id), false)
+
+    const sensitive = await core.invoke('schedule_task', {
+      ...taskArgs,
+      task_id: 'leak_task_' + suffix,
+      title: 'Usar api_key=sk_live_1234567890abcdef no cron',
+    })
+    assert.equal(sensitive.success, false)
+    assert.equal(sensitive.error, 'SENSITIVE_DATA_BLOCKED')
+  } finally {
+    await core.close()
   }
 })

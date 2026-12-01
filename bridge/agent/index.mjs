@@ -23,19 +23,41 @@ import { HardwareResourceManager, ModelLifecycleManager, ResponseCache, TaskQueu
 import { JarvisAgentCoordinator, SPECIALIZED_AGENT_TYPES } from './specialized_agents.mjs';
 import { CognitiveLayer } from './cognitive/index.mjs';
 import { SelfCodingSandboxManager } from './self_coding/sandbox_manager.mjs';
-import { EngineeringTools, createEngineeringToolDefinitions } from './self_coding/engineering_tools.mjs';
-import { DynamicPluginManager } from './plugins/dynamic_plugin_manager.mjs';
-import { ProactiveScheduler } from './scheduler/proactive_scheduler.mjs';
-import { SoftwareEngineeringTeam } from './self_coding/software_team_pipeline.mjs';
+import {
+  EngineeringTools,
+  createEngineeringToolDefinitions,
+  createEvolutionInspectionToolDefinitions,
+  createPluginScaffoldToolDefinition,
+} from './self_coding/engineering_tools.mjs';
+import { analyzeSourceFile, analyzeSandboxChanges } from './self_coding/static_analyzer.mjs';
+import { mapProjectArchitecture, createCodebaseMapToolDefinition } from './self_coding/codebase_map.mjs';
+import { DynamicPluginManager, createPluginToolDefinitions } from './plugins/dynamic_plugin_manager.mjs';
+import { ProactiveScheduler, createSchedulerToolDefinitions } from './scheduler/proactive_scheduler.mjs';
+import { SoftwareEngineeringTeam, createSoftwareTeamToolDefinitions } from './self_coding/software_team_pipeline.mjs';
 import { LocalWebDiagnostic, createVisualVerificationToolDefinitions } from './visual_verification/browser_diagnostic.mjs';
+import { JarvisRuntimeServices } from './runtime_services.mjs';
 
 let sharedRouter = null;
+let sharedRuntimeServices = null;
 
 const sharedHardwareResourceManager = new HardwareResourceManager();
 const sharedModelLifecycleManager = new ModelLifecycleManager({
   resourceManager: sharedHardwareResourceManager,
 });
 const sharedInferenceQueue = new TaskQueue({ maxConcurrency: 1, maxQueueLength: 8 });
+
+/**
+ * Obtém ou inicializa os serviços compartilhados de evolução e agendamento proativo.
+ */
+export function getOrCreateRuntimeServices() {
+  if (sharedRuntimeServices) return sharedRuntimeServices;
+  sharedRuntimeServices = new JarvisRuntimeServices({
+    projectRoot: path.resolve(process.env.JARVIS_PROJECT_ROOT || process.cwd()),
+    sandboxBaseDir: process.env.JARVIS_SANDBOX_DIR || path.join(os.homedir(), '.jarvis', 'sandboxes'),
+    hardwareManager: sharedHardwareResourceManager,
+  });
+  return sharedRuntimeServices;
+}
 
 /**
  * Inicializa ou obtém o roteador compartilhado com as credenciais do Windows Credential Manager
@@ -64,9 +86,10 @@ export function getOrCreateProviderRouter() {
 /**
  * Cria uma instância do AgentRunner configurada com os MCP servers da sessão
  */
-export function createAgentRunner({ mcpServers = {}, allowWrites = false } = {}) {
+export function createAgentRunner({ mcpServers = {}, allowWrites = false, runtimeServices = null } = {}) {
   const router = getOrCreateProviderRouter();
   const toolRegistry = new ToolRegistry({ allowWrites });
+  const services = runtimeServices || getOrCreateRuntimeServices();
 
   if (mcpServers) {
     toolRegistry.registerMcpServers(mcpServers);
@@ -82,11 +105,8 @@ export function createAgentRunner({ mcpServers = {}, allowWrites = false } = {})
     toolRegistry.registerTool(practicalTool.name, practicalTool);
   }
 
-  const projectRoot = path.resolve(process.env.JARVIS_PROJECT_ROOT || process.cwd());
-  const sandboxManager = new SelfCodingSandboxManager({
-    repoRoot: projectRoot,
-    sandboxBaseDir: process.env.JARVIS_SANDBOX_DIR || path.join(os.homedir(), '.jarvis', 'sandboxes'),
-  });
+  const projectRoot = services.projectRoot;
+  const sandboxManager = services.sandboxManager;
   for (const engineeringTool of createEngineeringToolDefinitions({
     baseDir: projectRoot,
     sandboxManager,
@@ -94,16 +114,59 @@ export function createAgentRunner({ mcpServers = {}, allowWrites = false } = {})
     toolRegistry.registerTool(engineeringTool.name, engineeringTool, 'jarvis_self_coding');
   }
 
+  const pluginScaffoldTool = createPluginScaffoldToolDefinition({
+    baseDir: projectRoot,
+    sandboxManager,
+  });
+  toolRegistry.registerTool(pluginScaffoldTool.name, pluginScaffoldTool, 'jarvis_self_coding');
+
+  for (const inspectionTool of createEvolutionInspectionToolDefinitions(sandboxManager)) {
+    toolRegistry.registerTool(inspectionTool.name, inspectionTool, 'jarvis_evolution');
+  }
+
+  const codebaseMapTool = createCodebaseMapToolDefinition({ baseDir: projectRoot });
+  toolRegistry.registerTool(codebaseMapTool.name, codebaseMapTool, 'jarvis_evolution');
+
   for (const visualTool of createVisualVerificationToolDefinitions()) {
     toolRegistry.registerTool(visualTool.name, visualTool, 'jarvis');
   }
 
-  return new AgentRunner({
+  const pluginManager = new DynamicPluginManager({
+    toolRegistry,
+    pluginsDir: path.join(projectRoot, 'data', 'plugins'),
+  });
+  services.trackPluginManager(pluginManager);
+  for (const pluginTool of createPluginToolDefinitions(pluginManager)) {
+    toolRegistry.registerTool(pluginTool.name, pluginTool, 'jarvis_plugins');
+  }
+
+  for (const schedulerTool of createSchedulerToolDefinitions(services.scheduler)) {
+    toolRegistry.registerTool(schedulerTool.name, schedulerTool, 'jarvis_scheduler');
+  }
+
+  const coordinator = new JarvisAgentCoordinator();
+  let runner = null;
+  const softwareTeam = new SoftwareEngineeringTeam({
+    coordinator,
+    sandboxManager,
+  });
+  for (const teamTool of createSoftwareTeamToolDefinitions({
+    softwareTeam,
+    getAgentRunner: () => runner,
+    coordinator,
+    sandboxManager,
+  })) {
+    toolRegistry.registerTool(teamTool.name, teamTool, 'jarvis_self_coding');
+  }
+
+  runner = new AgentRunner({
     router,
     toolRegistry,
+    coordinator,
     modelLifecycleManager: sharedModelLifecycleManager,
     taskQueue: sharedInferenceQueue,
   });
+  return runner;
 }
 
 export {
@@ -133,9 +196,19 @@ export {
   SelfCodingSandboxManager,
   EngineeringTools,
   createEngineeringToolDefinitions,
+  createEvolutionInspectionToolDefinitions,
+  createPluginScaffoldToolDefinition,
+  analyzeSourceFile,
+  analyzeSandboxChanges,
+  mapProjectArchitecture,
+  createCodebaseMapToolDefinition,
   DynamicPluginManager,
+  createPluginToolDefinitions,
   ProactiveScheduler,
+  createSchedulerToolDefinitions,
   SoftwareEngineeringTeam,
+  createSoftwareTeamToolDefinitions,
   LocalWebDiagnostic,
-  createVisualVerificationToolDefinitions
+  createVisualVerificationToolDefinitions,
+  JarvisRuntimeServices,
 };

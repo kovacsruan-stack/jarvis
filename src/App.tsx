@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Ignition } from './ui/Ignition'
-import { useStore } from './store'
+import { useStore, type OrbitObject, type UiEffect, type UiPatch } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
 import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
 import * as sfx from './lib/sfx'
@@ -19,6 +19,7 @@ import {
   watchBlades,
   watchCapture,
   watchUi,
+  watchProactiveAlerts,
   watchConnection,
   connectedLabels,
   usingBridge,
@@ -26,7 +27,6 @@ import {
 } from './lib/brain'
 import { startAnalyser, micLevel } from './lib/audio'
 import { probeCapabilities } from './lib/capabilities'
-import { env } from './config'
 
 const Hud = lazy(() => import('./ui/Hud').then(({ Hud }) => ({ default: Hud })))
 const Boot = lazy(() => import('./ui/Boot').then(({ Boot }) => ({ default: Boot })))
@@ -576,30 +576,51 @@ export default function App() {
       }
     })
 
+    watchProactiveAlerts((alert) => {
+      store.getState().setProactiveAlert(alert)
+      window.setTimeout(() => {
+        const current = store.getState().proactiveAlert
+        if (current?.timestamp === alert.timestamp && current?.message === alert.message) {
+          store.getState().setProactiveAlert(null)
+        }
+      }, 9000)
+    })
+
     // The interface is JARVIS's to drive. These arrive out of band, pushed
     // mid-turn the way panels are, so a command can retint the reactor or put
     // something into orbit while he is still speaking the sentence about it.
     watchUi((op, args) => {
       const s = store.getState()
-      const a = (args ?? {}) as Record<string, never>
+      const payload = args && typeof args === 'object'
+        ? args as Record<string, unknown>
+        : {}
       switch (op) {
         case 'patch':
-          s.applyUi(args)
+          s.applyUi(args as UiPatch)
           break
         case 'orbit':
-          if (a.action === 'add') s.addOrbit(args)
-          else if (a.action === 'remove') s.removeOrbit(String(a.id))
-          else s.clearOrbits()
+          if (payload.action === 'add') s.addOrbit(args as OrbitObject)
+          else if (payload.action === 'remove' && typeof payload.id === 'string') {
+            s.removeOrbit(payload.id)
+          } else if (payload.action === 'clear') {
+            s.clearOrbits()
+          }
           break
-        case 'effect':
-          s.fireEffect(a.kind)
+        case 'effect': {
+          const allowedEffects: UiEffect['kind'][] = ['glitch', 'pulse', 'scan', 'shake', 'flash']
+          if (typeof payload.kind === 'string' && allowedEffects.includes(payload.kind as UiEffect['kind'])) {
+            s.fireEffect(payload.kind as UiEffect['kind'])
+          }
           break
+        }
         case 'reset':
           s.resetUi()
           break
-        case 'screen':
-          s.clearScreen(a.what ?? 'all')
+        case 'screen': {
+          const target = payload.what
+          s.clearScreen(target === 'panels' || target === 'transcript' ? target : 'all')
           break
+        }
         default:
           console.warn('[jarvis] unknown ui op:', op, args)
       }
@@ -617,12 +638,6 @@ export default function App() {
       }
     })
     const warming = warm().catch((err: Error) => s.setError(err.message))
-
-    if (!usingBridge && !env.anthropicKey) {
-      s.setError(
-        'Chave da API Anthropic não configurada. Verifique as configurações do servidor.',
-      )
-    }
 
     // Pull the neural voice down during the boot sequence so the first
     // "Hey Jarvis" isn't waiting on an 86MB download. Deliberately not awaited

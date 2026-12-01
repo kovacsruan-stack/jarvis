@@ -161,6 +161,8 @@ export function Hud() {
   const looking = useStore((s) => s.looking)
   const hasBlades = useStore((s) => s.blades.length > 0)
   const ui = useStore((s) => s.ui)
+  const proactiveAlert = useStore((s) => s.proactiveAlert)
+  const setProactiveAlert = useStore((s) => s.setProactiveAlert)
 
   // accentFor folds JARVIS's overrides in over the phase colour, so one
   // variable on the root carries a theme change into every .hud-* rule without
@@ -315,6 +317,23 @@ export function Hud() {
       {ui.chrome.suggestions && <Suggestions />}
 
       {error && <div className="error">{error}</div>}
+
+      <AnimatePresence>
+        {proactiveAlert && (
+          <motion.button
+            type="button"
+            className={`proactive-alert proactive-alert-${proactiveAlert.level}`}
+            onClick={() => setProactiveAlert(null)}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            title="Clique para dispensar"
+          >
+            <span className="proactive-alert-tag">ALERTA PROATIVO</span>
+            <span className="proactive-alert-msg">{proactiveAlert.message}</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       <footer className="hud-bottom">
         <span className="hint">

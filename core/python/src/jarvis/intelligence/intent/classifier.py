@@ -29,6 +29,9 @@ class IntentType(enum.Enum):
     MEMORY_DELETE = "MEMORY_DELETE"
     MEMORY_UPDATE = "MEMORY_UPDATE"
     WORKSPACE_SWITCH = "WORKSPACE_SWITCH"
+    SOFTWARE_ENGINEERING = "SOFTWARE_ENGINEERING"
+    TASK_SCHEDULING = "TASK_SCHEDULING"
+    PLUGIN_MANAGEMENT = "PLUGIN_MANAGEMENT"
     LOCAL_QUERY = "LOCAL_QUERY"
     ADVANCED_REASONING = "ADVANCED_REASONING"
     UNKNOWN = "UNKNOWN"
@@ -93,6 +96,20 @@ class IntentClassifier:
     # Workspaces
     _RE_WORKSPACE_SWITCH = re.compile(
         r"\b(?:mudar\s+(?:para\s+o\s+)?(?:workspace|projeto|contexto)|entrar\s+no\s+(?:modo|workspace|contexto))\s+([a-z0-9_\-]+)",
+        re.IGNORECASE,
+    )
+
+    # 4.0 Extensões cognitivas: Auto-programação, Agendamento e Plugins
+    _RE_DEV = re.compile(
+        r"\b(?:auto[- ]?program(?:e|ar|acao|a)|programe\s+um\s+sistema|desenvolva\s+um(?:a)?\s+(?:sistema|feature|modulo|funcionalidade)|crie\s+um\s+plugin|criar\s+plugin|gerar\s+codigo|refatore\s+o\s+codigo|evolua\s+o\s+projeto)\b",
+        re.IGNORECASE,
+    )
+    _RE_SCHEDULE = re.compile(
+        r"\b(?:agende\s+uma?\s+tarefa|agendar\s+tarefa|tarefas?\s+agendadas?|executar\s+periodicamente|agendamento\s+proativo|programar\s+alarme|proactive\s+scheduler)\b",
+        re.IGNORECASE,
+    )
+    _RE_PLUGIN = re.compile(
+        r"\b(?:listar\s+plugins?|plugins?\s+ativos?|descarregar\s+plugin|unload\s+plugin|gerenciar\s+plugins?)\b",
         re.IGNORECASE,
     )
 
@@ -303,6 +320,51 @@ class IntentClassifier:
                 requires_tool=False,
                 risk_level=RiskLevel.R0_QUERY,
                 metadata={"target_workspace": ws_target},
+                raw_query=clean,
+                latency_ms=latency,
+            )
+
+        # 6b. Plugins dinâmicos
+        if self._RE_PLUGIN.search(norm):
+            latency = (time.perf_counter() - t_start) * 1000.0
+            return IntentClassification(
+                intent=IntentType.PLUGIN_MANAGEMENT,
+                confidence=0.95,
+                requires_llm=False,
+                requires_memory=False,
+                requires_tool=True,
+                risk_level=RiskLevel.R1_REVERSIBLE_LOCAL,
+                metadata={"scope": "plugins"},
+                raw_query=clean,
+                latency_ms=latency,
+            )
+
+        # 6c. Agendamento de Tarefas proativas
+        if self._RE_SCHEDULE.search(norm):
+            latency = (time.perf_counter() - t_start) * 1000.0
+            return IntentClassification(
+                intent=IntentType.TASK_SCHEDULING,
+                confidence=0.95,
+                requires_llm=False,
+                requires_memory=True,
+                requires_tool=True,
+                risk_level=RiskLevel.R2_RECOVERABLE_CHANGE,
+                metadata={"scope": "scheduler"},
+                raw_query=clean,
+                latency_ms=latency,
+            )
+
+        # 6d. Engenharia de Software e Auto-Programação
+        if self._RE_DEV.search(norm):
+            latency = (time.perf_counter() - t_start) * 1000.0
+            return IntentClassification(
+                intent=IntentType.SOFTWARE_ENGINEERING,
+                confidence=0.95,
+                requires_llm=True,
+                requires_memory=True,
+                requires_tool=True,
+                risk_level=RiskLevel.R2_RECOVERABLE_CHANGE,
+                metadata={"route": "software_engineering_team"},
                 raw_query=clean,
                 latency_ms=latency,
             )

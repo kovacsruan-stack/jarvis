@@ -104,6 +104,13 @@ export type UiEffect = {
   at: number
 }
 
+export type ProactiveAlert = {
+  type: string
+  level: string
+  message: string
+  timestamp: string
+}
+
 /**
  * Everything JARVIS can change about his own appearance.
  *
@@ -240,7 +247,10 @@ type State = {
   expandedBlade: string | null
   /** JARVIS's control over his own appearance. UI_DEFAULTS == the stock look. */
   ui: UiState
+  /** Transient proactive alert emitted by the autonomous background scheduler. */
+  proactiveAlert: ProactiveAlert | null
 
+  setProactiveAlert: (a: ProactiveAlert | null) => void
   setVoice: (v: string) => void
   setGestures: (on: boolean) => void
   setLooking: (why: string | null) => void
@@ -287,7 +297,9 @@ export const useStore = create<State>((set) => ({
   expandedBlade: null,
   bootNote: '',
   ui: defaultUi(),
+  proactiveAlert: null,
 
+  setProactiveAlert: (proactiveAlert) => set({ proactiveAlert }),
   setVoice: (voice) => set({ voice }),
   setGestures: (gestures) => set({ gestures }),
   setLooking: (looking) => set({ looking }),

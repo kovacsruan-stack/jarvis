@@ -1,6 +1,8 @@
 /**
  * JARVIS — Proactive scheduler with bounded jobs and non-overlapping ticks.
  */
+import { z } from 'zod'
+
 export class ProactiveScheduler {
   constructor({
     tickIntervalMs = 60_000,
@@ -217,4 +219,33 @@ export class ProactiveScheduler {
   getJobsStatus() {
     return Array.from(this.jobs.values(), (job) => this._publicJob(job))
   }
+}
+
+/**
+ * Cria definições Zod para gerenciamento do scheduler proativo pelo JARVIS
+ */
+export function createSchedulerToolDefinitions(scheduler) {
+  if (!scheduler) return []
+  return [
+    {
+      name: 'list_scheduled_tasks',
+      description: 'Lista todas as tarefas proativas agendadas, seu intervalo, última execução e status de integridade.',
+      inputSchema: z.object({}),
+      handler: async () => ({
+        tasks: scheduler.getJobsStatus(),
+      }),
+    },
+    {
+      name: 'toggle_scheduled_task',
+      description: 'Ativa ou desativa uma tarefa agendada pelo seu identificador.',
+      inputSchema: z.object({
+        taskId: z.string().min(3).max(64).describe('Identificador da tarefa agendada'),
+        enabled: z.boolean().describe('true para habilitar, false para desabilitar'),
+      }),
+      handler: async ({ taskId, enabled }) => {
+        const success = scheduler.setJobEnabled(taskId, enabled)
+        return { success, taskId, enabled }
+      },
+    },
+  ]
 }

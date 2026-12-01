@@ -2,6 +2,8 @@
  * JARVIS — Controlled software-engineering workflow.
  * Produces reviewed proposals only; never merges or writes to the active repository.
  */
+import { z } from 'zod'
+
 export class SoftwareEngineeringTeam {
   constructor({ coordinator = null, sandboxManager = null } = {}) {
     this.coordinator = coordinator
@@ -133,4 +135,55 @@ export class SoftwareEngineeringTeam {
       readyForUserApproval,
     }
   }
+}
+
+/**
+ * Cria definições Zod para execução do pipeline autônomo de engenharia de software
+ */
+export function createSoftwareTeamToolDefinitions({
+  softwareTeam,
+  agentRunner = null,
+  getAgentRunner = null,
+  executeAgentTurn = null,
+  coordinator = null,
+  sandboxManager = null,
+} = {}) {
+  const team = softwareTeam || new SoftwareEngineeringTeam({ coordinator, sandboxManager })
+  return [
+    {
+      name: 'develop_software_feature',
+      description: 'Executa o fluxo autônomo e controlado de engenharia de software (Planejamento Arquitetural -> Implementação em Sandbox Isolada -> Auditoria Estática e Proposta de Revisão R2).',
+      inputSchema: z.object({
+        taskDescription: z.string().min(5).max(10_000).describe('Descrição detalhada do sistema, funcionalidade ou refatoração a ser desenvolvida'),
+      }),
+      handler: async ({ taskDescription }) => {
+        const resolvedRunner = typeof getAgentRunner === 'function' ? getAgentRunner() : agentRunner
+        const turnExecutor = typeof executeAgentTurn === 'function'
+          ? executeAgentTurn
+          : resolvedRunner && typeof resolvedRunner._runTurn === 'function'
+            ? async (_agent, prompt) => {
+                let accumulatedText = ''
+                await resolvedRunner._runTurn({
+                  messages: [{ role: 'user', content: prompt }],
+                  send: (event) => {
+                    if (event.type === 'delta' && typeof event.text === 'string') {
+                      accumulatedText += event.text
+                    }
+                  },
+                })
+                return { text: accumulatedText }
+              }
+            : null
+
+        if (!turnExecutor) {
+          throw new Error('Nenhum executor de agente real conectado ao pipeline de engenharia de software.')
+        }
+
+        return team.developFeature({
+          taskDescription,
+          executeAgentTurn: turnExecutor,
+        })
+      },
+    },
+  ]
 }

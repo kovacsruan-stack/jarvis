@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ProactiveScheduler } from '../bridge/agent/scheduler/proactive_scheduler.mjs';
+import { ProactiveScheduler, createSchedulerToolDefinitions } from '../bridge/agent/scheduler/proactive_scheduler.mjs';
 
 test('ProactiveScheduler: registra, executa jobs e encerra sem pendências', async () => {
   let executedCount = 0;
@@ -106,4 +106,25 @@ test('ProactiveScheduler tenta novamente alertas cujo callback falhou', async ()
   scheduler.stop()
   await scheduler.waitForIdle()
   assert.ok(attempts >= 2)
+})
+
+test('createSchedulerToolDefinitions: exporta ferramentas de listagem e controle de tarefas', async () => {
+  const scheduler = new ProactiveScheduler({ tickIntervalMs: 50 })
+  scheduler.registerJob('task_daily_check', {
+    intervalMs: 1000,
+    handler: async () => {},
+  })
+
+  const defs = createSchedulerToolDefinitions(scheduler)
+  assert.equal(defs.length, 2)
+  assert.equal(defs[0].name, 'list_scheduled_tasks')
+  assert.equal(defs[1].name, 'toggle_scheduled_task')
+
+  const listRes = await defs[0].handler({})
+  assert.equal(listRes.tasks.length, 1)
+  assert.equal(listRes.tasks[0].id, 'task_daily_check')
+
+  const toggleRes = await defs[1].handler({ taskId: 'task_daily_check', enabled: false })
+  assert.equal(toggleRes.success, true)
+  assert.equal(toggleRes.enabled, false)
 })

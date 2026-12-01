@@ -61,7 +61,7 @@ LOGGER = logging.getLogger("jarvis.core.worker")
 
 
 class RedactedAuditLog(AuditLog):
-    CONTENT_KEYS: ClassVar[frozenset[str]] = frozenset({"value", "content", "query", "objective", "description", "folder", "path"})
+    CONTENT_KEYS: ClassVar[frozenset[str]] = frozenset({"value", "content", "query", "objective", "description", "folder", "path", "payload", "error_pattern", "root_cause", "solution"})
 
     def log(self, *args: Any, **kwargs: Any):
         raw = kwargs.get("args")
@@ -395,6 +395,222 @@ def memory_delete(args: dict[str, Any]) -> dict[str, Any]:
     return {"success": deleted, "output": "Memória excluída." if deleted else "Chave não encontrada."}
 
 
+def find_learned_lessons(args: dict[str, Any]) -> dict[str, Any]:
+    workspace = require_workspace(args.get("workspace"))
+    query = args.get("query")
+    if query is not None:
+        query = require_text(query, "query", 200)
+    ensure_cloud_memory_access(workspace, query or "")
+    category = args.get("category")
+    if category is not None:
+        category = require_text(category, "category", 32).casefold()
+    limit = args.get("limit", 5)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("limit deve estar entre 1 e 100.")
+
+    rows = manager.find_learned_lessons(
+        category=category,
+        query=query,
+        workspace=workspace,
+        limit=limit,
+    )
+    safe_rows = []
+    for row in rows:
+        item = dict(row)
+        for field in ("error_pattern", "root_cause", "solution"):
+            if manager.contains_sensitive_data(str(item.get(field, ""))):
+                item[field] = "[REDACTED_SENSITIVE_CONTENT]"
+        safe_rows.append(item)
+    return {"workspace": workspace, "count": len(safe_rows), "items": safe_rows}
+
+
+def record_learned_lesson(args: dict[str, Any]) -> dict[str, Any]:
+    workspace = require_workspace(args.get("workspace"))
+    category = require_text(args.get("category"), "category", 32).casefold()
+    error_pattern = require_text(args.get("error_pattern"), "error_pattern", 500)
+    root_cause = require_text(args.get("root_cause"), "root_cause", 1000)
+    solution = require_text(args.get("solution"), "solution", 2000)
+    confidence = args.get("confidence", 1.0)
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+        raise ValueError("confidence deve estar entre 0 e 1.")
+    combined_lesson = " ".join((error_pattern, root_cause, solution))
+    if manager.contains_sensitive_data(combined_lesson):
+        return {"success": False, "error": "SENSITIVE_DATA_BLOCKED",
+                "output": "A lição contém dados sensíveis e não foi armazenada."}
+    ensure_cloud_memory_access(workspace, combined_lesson)
+
+    exact_args = {
+        "category": category,
+        "error_pattern": error_pattern,
+        "root_cause": root_cause,
+        "solution": solution,
+        "confidence": float(confidence),
+        "workspace": workspace,
+    }
+    evaluation = policy.evaluate("record_learned_lesson", RiskLevel.R2_RECOVERABLE_CHANGE, exact_args)
+    token = args.get("approval_token")
+    if token is not None:
+        token = require_text(token, "approval_token", 64)
+
+    if evaluation.decision == PolicyDecision.DENY:
+        return {"success": False, "error": "POLICY_DENIED", "output": evaluation.reason}
+
+    if evaluation.decision == PolicyDecision.REQUIRE_CONFIRMATION:
+        valid = bool(token) and approvals.verify_and_consume(
+            token=str(token),
+            tool_name="record_learned_lesson",
+            args=exact_args,
+            plan_id="direct-lessons",
+            task_id="record-learned-lesson",
+            workspace=workspace,
+        )
+        if not valid:
+            request = approvals.request_approval(
+                tool_name="record_learned_lesson",
+                risk_level=RiskLevel.R2_RECOVERABLE_CHANGE,
+                args=exact_args,
+                reason=evaluation.reason,
+                plan_id="direct-lessons",
+                task_id="record-learned-lesson",
+                workspace=workspace,
+            )
+            audit.log(
+                correlation_id=str(uuid.uuid4()),
+                actor="jarvis-agent",
+                tool_name="record_learned_lesson",
+                risk_level="R2",
+                policy_decision=PolicyDecision.REQUIRE_CONFIRMATION.value,
+                args={**exact_args, "error_pattern": "[CONTENT_REDACTED]",
+                      "root_cause": "[CONTENT_REDACTED]", "solution": "[CONTENT_REDACTED]"},
+                status="PENDING_CONFIRMATION",
+            )
+            return {
+                "success": False,
+                "requires_approval": True,
+                "approval_token": request.token,
+                "output": "Salvar a lição exige sua confirmação explícita.",
+            }
+
+    result = manager.record_learned_lesson(**exact_args)
+    audit.log(
+        correlation_id=str(uuid.uuid4()),
+        actor="jarvis-agent",
+        tool_name="record_learned_lesson",
+        risk_level="R2",
+        policy_decision=PolicyDecision.ALLOW.value,
+        args={**exact_args, "error_pattern": "[CONTENT_REDACTED]",
+              "root_cause": "[CONTENT_REDACTED]", "solution": "[CONTENT_REDACTED]"},
+        status="SUCCESS" if result.get("success") else "REJECTED",
+    )
+    return result
+
+
+def list_scheduled_tasks_action(args: dict[str, Any]) -> dict[str, Any]:
+    workspace = require_workspace(args.get("workspace"))
+    ensure_cloud_memory_access(workspace)
+    enabled_only = args.get("enabled_only", True)
+    if not isinstance(enabled_only, bool):
+        raise TypeError("enabled_only precisa ser booleano.")
+    limit = args.get("limit", 50)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise ValueError("limit deve estar entre 1 e 200.")
+    rows = manager.list_scheduled_tasks(workspace=workspace, enabled_only=enabled_only, limit=limit)
+    safe_rows = []
+    for row in rows:
+        item = dict(row)
+        if manager.contains_sensitive_data(str(item.get("title", ""))):
+            item["title"] = "[REDACTED_SENSITIVE_CONTENT]"
+        safe_rows.append(item)
+    return {"workspace": workspace, "count": len(safe_rows), "items": safe_rows}
+
+
+def schedule_task_action(args: dict[str, Any]) -> dict[str, Any]:
+    workspace = require_workspace(args.get("workspace"))
+    task_id = require_text(args.get("task_id"), "task_id", 64).casefold()
+    title = require_text(args.get("title"), "title", 200)
+    cron_or_interval = require_text(args.get("cron_or_interval"), "cron_or_interval", 100)
+    action_type = require_text(args.get("action_type"), "action_type", 40).casefold()
+    payload = args.get("payload")
+    if payload is not None and not isinstance(payload, dict):
+        raise TypeError("payload precisa ser um objeto.")
+    next_run_at = args.get("next_run_at")
+    if next_run_at is not None:
+        next_run_at = require_text(next_run_at, "next_run_at", 64)
+
+    combined = f"{title} {cron_or_interval} {action_type} {json.dumps(payload or {}, ensure_ascii=False)}"
+    if manager.contains_sensitive_data(combined):
+        return {
+            "success": False,
+            "error": "SENSITIVE_DATA_BLOCKED",
+            "output": "A tarefa agendada contém dados sensíveis e não foi armazenada.",
+        }
+    ensure_cloud_memory_access(workspace, combined)
+
+    exact_args = {
+        "task_id": task_id,
+        "title": title,
+        "cron_or_interval": cron_or_interval,
+        "action_type": action_type,
+        "payload": payload or {},
+        "workspace": workspace,
+        "next_run_at": next_run_at,
+    }
+    evaluation = policy.evaluate("schedule_task", RiskLevel.R2_RECOVERABLE_CHANGE, exact_args)
+    token = args.get("approval_token")
+    if token is not None:
+        token = require_text(token, "approval_token", 64)
+
+    if evaluation.decision == PolicyDecision.DENY:
+        return {"success": False, "error": "POLICY_DENIED", "output": evaluation.reason}
+
+    if evaluation.decision == PolicyDecision.REQUIRE_CONFIRMATION:
+        valid = bool(token) and approvals.verify_and_consume(
+            token=str(token),
+            tool_name="schedule_task",
+            args=exact_args,
+            plan_id="direct-scheduler",
+            task_id="schedule-task",
+            workspace=workspace,
+        )
+        if not valid:
+            request = approvals.request_approval(
+                tool_name="schedule_task",
+                risk_level=RiskLevel.R2_RECOVERABLE_CHANGE,
+                args=exact_args,
+                reason=evaluation.reason,
+                plan_id="direct-scheduler",
+                task_id="schedule-task",
+                workspace=workspace,
+            )
+            audit.log(
+                correlation_id=str(uuid.uuid4()),
+                actor="jarvis-agent",
+                tool_name="schedule_task",
+                risk_level="R2",
+                policy_decision=PolicyDecision.REQUIRE_CONFIRMATION.value,
+                args={"task_id": task_id, "workspace": workspace, "action_type": action_type},
+                status="PENDING_CONFIRMATION",
+            )
+            return {
+                "success": False,
+                "requires_approval": True,
+                "approval_token": request.token,
+                "output": "Agendar esta tarefa exige sua confirmação explícita.",
+            }
+
+    saved = manager.schedule_task(**exact_args)
+    audit.log(
+        correlation_id=str(uuid.uuid4()),
+        actor="jarvis-agent",
+        tool_name="schedule_task",
+        risk_level="R2",
+        policy_decision=PolicyDecision.ALLOW.value,
+        args={"task_id": task_id, "workspace": workspace, "action_type": action_type},
+        status="SUCCESS" if saved else "REJECTED",
+    )
+    return {"success": bool(saved), "task_id": task_id, "workspace": workspace}
+
+
 def run_skill(skill_id: str, args: dict[str, Any], workspace: str) -> dict[str, Any]:
     result = dispatcher.dispatch(
         skill_id, args, make_context(workspace, task_id="direct-" + skill_id, plan_id="direct-skill")
@@ -477,6 +693,14 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"recorded": True}
     if action == "memory_search":
         return memory_search(args)
+    if action == "find_learned_lessons":
+        return find_learned_lessons(args)
+    if action == "record_learned_lesson":
+        return record_learned_lesson(args)
+    if action == "list_scheduled_tasks":
+        return list_scheduled_tasks_action(args)
+    if action == "schedule_task":
+        return schedule_task_action(args)
     if action == "memory_list":
         return memory_list(args)
     if action == "memory_stats":

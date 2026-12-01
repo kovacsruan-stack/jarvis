@@ -1,5 +1,5 @@
-import type { AskHandlers } from './anthropic'
-import type { Blade, Panel } from '../store'
+import type { AskHandlers } from './brain-types'
+import type { Blade, Panel, ProactiveAlert } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 
 /**
@@ -35,6 +35,7 @@ type Frame = {
   seconds?: number
   when?: string
   servers?: Array<string | { name?: string }>
+  alert?: ProactiveAlert
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -98,6 +99,11 @@ export function watchBlades(fn: (blade: Blade) => void) {
 let onUi: ((op: string, args: any) => void) | null = null
 export function watchUi(fn: (op: string, args: any) => void) {
   onUi = fn
+}
+
+let onProactiveAlert: ((alert: ProactiveAlert) => void) | null = null
+export function watchProactiveAlerts(fn: (alert: ProactiveAlert) => void) {
+  onProactiveAlert = fn
 }
 
 /**
@@ -207,6 +213,8 @@ function dispatch(ws: WebSocket) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.
       onUi?.(msg.op, (msg.args ?? {}) as Record<string, unknown>)
+    } else if (msg.type === 'proactive_alert' && msg.alert) {
+      onProactiveAlert?.(msg.alert)
     }
   })
 }

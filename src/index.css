@@ -1904,3 +1904,36 @@ kbd {
   transform: scaleX(-1);
   background: #000;
 }
+
+.proactive-alert {
+  position: fixed;
+  top: 76px;
+  right: 28px;
+  z-index: 4;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  background: rgba(5, 16, 26, 0.88);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: #dffbff;
+  font-family: 'JetBrains Mono', monospace;
+  text-align: left;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+.proactive-alert-warning,
+.proactive-alert-critical {
+  border-color: rgba(255, 179, 71, 0.7);
+}
+.proactive-alert-tag {
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: var(--accent);
+}
+.proactive-alert-msg {
+  font-size: 11px;
+  line-height: 1.45;
+  opacity: 0.9;
+}
