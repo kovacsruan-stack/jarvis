@@ -170,6 +170,12 @@ export class AgentRunner {
       if (modelPreparation?.cpuOnly) {
         console.info('[AgentRunner] VRAM sob pressão; inferência local CPU-only habilitada com margem física suficiente.');
       }
+      if (modelPreparation?.ready === false && effectiveModel === 'gemma4:e2b') {
+        const answer = 'O Gemma 4 E2B está instalado, mas o JARVIS bloqueou o carregamento por pressão de hardware. Nenhum modelo alternativo foi usado.';
+        send({ type: 'delta', text: answer, provider: 'local-policy', model: 'gemma4:e2b' });
+        send({ type: 'done', answer, rounds: 0, provider: 'local-policy', model: 'gemma4:e2b' });
+        return answer;
+      }
       if (modelPreparation?.ready === false) {
         selectedProvider = 'openrouter';
         selectedModel = 'openrouter/free';

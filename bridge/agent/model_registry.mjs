@@ -9,7 +9,7 @@ export const APPROVED_FREE_MODELS = Object.freeze({
   // No currently verified free production model is active for this account.
   groq: Object.freeze([]),
   openrouter: Object.freeze(['openrouter/free']),
-  ollama: Object.freeze(['qwen3:1.7b', 'qwen2.5-coder:3b']),
+  ollama: Object.freeze(['qwen3:1.7b', 'qwen2.5-coder:3b', 'gemma4:e2b']),
 });
 
 export const FREE_MODELS = APPROVED_FREE_MODELS;

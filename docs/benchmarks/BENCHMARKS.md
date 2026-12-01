@@ -82,3 +82,38 @@ Essas são amostras de chamadas reais, não um benchmark controlado de tokens/s.
 - Com qwen2.5-coder:3b residente em VRAM e apenas 448 MiB livres, o gestor recusou carregar outro modelo local e o AgentRunner selecionou openrouter/free, excluindo Ollama. O encaminhamento foi validado com um roteador simulado, sem chamada externa.
 - O modelo só é marcado como gerenciado após chegar o primeiro chunk real do Ollama.
 - Nenhuma configuração do Windows, pagefile, driver ou WSL foi modificada.
+
+## 5. Gemma 4 E2B — smoke test real com Ollama (30/11/2026)
+
+| Métrica | Resultado observado |
+|---|---:|
+| Tag | `gemma4:e2b` |
+| Quantização | Q4_K_M |
+| Tamanho instalado | 4,27 GB |
+| Parâmetros reportados pelo Ollama | 4,6B |
+| Contexto | 2.048 tokens |
+| Camadas GPU solicitadas | 16 |
+| Modo de raciocínio | `think=false` para garantir texto final |
+| Tempo total do primeiro teste curto | 45,62 s |
+| Velocidade de geração | 14,26 tokens/s |
+| Saída validada | “Gemma 4 está funcionando no JARVIS.” |
+| Keep-alive após o teste | `0`; modelo descarregado |
+
+O teste confirmou inferência local real, não apenas download. O carregamento misto CPU/GPU funcionou com o Ollama e o modelo foi descarregado ao final. O resultado é uma amostra curta, não um benchmark estatístico.
+
+O gerenciador do JARVIS também foi validado para:
+- permitir offload misto quando RAM, CPU e VRAM atendem aos limites;
+- bloquear o carregamento quando a RAM livre é insuficiente;
+- não descarregar modelos Ollama iniciados por outros aplicativos;
+- não substituir silenciosamente uma solicitação explícita de Gemma por um modelo remoto.
+
+### Validação final após a integração Gemma
+
+| Verificação | Resultado |
+|---|---:|
+| Node.js `npm test` | **981 aprovados / 984 totais** |
+| Falhas Node.js | **0** |
+| Skips condicionais | 3 (WSL) |
+| Build TypeScript/Vite | **Aprovado** |
+| Oxlint | **0 erros / 0 warnings** |
+| `git diff --check` | **Limpo** |

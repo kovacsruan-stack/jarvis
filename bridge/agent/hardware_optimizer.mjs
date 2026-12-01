@@ -13,8 +13,64 @@ export const HARDWARE_PROFILE = Object.freeze({
   totalRamBytes: 16 * 1024 * 1024 * 1024,
   gpuModel: 'NVIDIA GeForce GTX 1650',
   totalVramBytes: 4096 * 1024 * 1024,
-  supportedLocalModels: ['qwen3:1.7b', 'qwen2.5-coder:3b'],
+  supportedLocalModels: ['qwen3:1.7b', 'qwen2.5-coder:3b', 'gemma4:e2b'],
 })
+
+const GEMMA_E2B_LAYER_COUNT = 35
+const GEMMA_E2B_MAX_GPU_LAYERS = 16
+const GIB = 1024 ** 3
+
+function createGemmaMixedGpuPlan(snapshot, modelInfo, hardwareProfile, freedVramMiB = 0) {
+  const modelBytes = Number(modelInfo?.sizeBytes || 0)
+  const freeRamBytes = Number(snapshot?.ram?.freeBytes)
+  const cpuUsage = Number.isFinite(snapshot?.cpu?.usagePercent)
+    ? snapshot.cpu.usagePercent
+    : Number.NaN
+  const totalVramMiB = Number(snapshot?.gpu?.vramTotalMiB)
+  const freeVramMiB = Number(snapshot?.gpu?.vramFreeMiB) + freedVramMiB
+  const modelMiB = modelBytes / (1024 * 1024)
+
+  if (
+    !Number.isFinite(modelBytes) || modelBytes <= 0 ||
+    !Number.isFinite(freeRamBytes) ||
+    !Number.isFinite(cpuUsage) ||
+    !Number.isFinite(totalVramMiB) || totalVramMiB <= 0 ||
+    !Number.isFinite(freeVramMiB) || freeVramMiB <= 512
+  ) return null
+
+  // Keep at least 512 MiB free for the desktop compositor and GPU driver.
+  const usableVramMiB = Math.max(0, freeVramMiB - 512)
+  const estimatedGpuLayers = Math.floor(
+    (usableVramMiB / modelMiB) * GEMMA_E2B_LAYER_COUNT,
+  )
+  const numGpu = Math.min(GEMMA_E2B_MAX_GPU_LAYERS, estimatedGpuLayers)
+  if (numGpu < 12 || cpuUsage > 85) return null
+
+  const cpuModelBytes = modelBytes * (
+    (GEMMA_E2B_LAYER_COUNT - numGpu) / GEMMA_E2B_LAYER_COUNT
+  )
+  const requiredRamBytes = Math.ceil(cpuModelBytes * 1.2 + 1.25 * GIB)
+  if (freeRamBytes < requiredRamBytes) return null
+
+  return {
+    ready: true,
+    managed: true,
+    cpuGpuSplit: true,
+    numGpu,
+    numThread: Math.max(1, Math.min(4, Number(snapshot.cpu?.logicalCores) || 4)),
+    contextSize: 2048,
+    keepAlive: '1m',
+    pressure: snapshot.pressure,
+    hardwareProfile,
+    resourceWarnings: snapshot.resourceWarnings || [],
+    reason: 'gemma4_mixed_gpu_cpu_offload',
+    estimatedGpuLayers: numGpu,
+    estimatedCpuModelMiB: Math.ceil(cpuModelBytes / (1024 * 1024)),
+    requiredRamMiB: Math.ceil(requiredRamBytes / (1024 * 1024)),
+    freeRamMiB: Math.floor(freeRamBytes / (1024 * 1024)),
+    vramReserveMiB: 512,
+  }
+}
 
 function createCpuOnlyFallback(snapshot, modelInfo, hardwareProfile, reason) {
   const modelBytes = Number(modelInfo?.sizeBytes || 0)
@@ -470,6 +526,15 @@ export class ModelLifecycleManager {
       : snapshot.gpu.vramUsedPercent
 
     if (projectedVramAfterManagedUnload >= 95) {
+      if (targetModel === 'gemma4:e2b' && unmanagedOtherModels.length === 0) {
+        const mixedPlan = createGemmaMixedGpuPlan(
+          snapshot,
+          targetModelInfo,
+          hardwareProfile,
+          managedVramFreedMiB,
+        )
+        if (mixedPlan) return mixedPlan
+      }
       return createCpuOnlyFallback(snapshot, targetModelInfo, hardwareProfile, 'target_model_vram_pressure')
     }
 

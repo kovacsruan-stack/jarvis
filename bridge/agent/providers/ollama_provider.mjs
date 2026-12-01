@@ -205,7 +205,7 @@ export class OllamaProvider extends LLMProvider {
       model: selectedModel,
       messages: this._formatMessages(messages, systemPrompt),
       stream: true,
-      ...(selectedModel.startsWith('qwen3:') ? { think: false } : {}),
+      ...(['qwen3:', 'gemma4:'].some((prefix) => selectedModel.startsWith(prefix)) ? { think: false } : {}),
       keep_alive: requestKeepAlive,
       options: {
         temperature: 0.3,

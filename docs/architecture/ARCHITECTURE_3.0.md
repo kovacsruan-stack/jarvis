@@ -43,7 +43,7 @@ flowchart TD
 8. **Conversation Summarization:** Resumo progressivo e hierárquico com janela deslizante para manter o contexto enxuto e evitar estouro de tokens (janelas de 2K a 4K).
 9. **Personalization Engine:** Adaptação ao perfil do usuário no SQLite, preferências isoladas por workspace e histórico ponderado.
 10. **Proactive Assistant:** Recomendações contextuais de próximos passos (testes de regressão, alívio de hardware, lembretes de tarefas) sem execução arbitrária não autorizada.
-11. **Multi-Agent Collaboration:** Cooperação sequencial orquestrada entre os 7 agentes especializados (`Jarvis General`, `Jarvis Developer`, `Jarvis Analyst`, `Jarvis Memory`, `Jarvis System`, `Jarvis Home`, `Jarvis Planner`).
+11. **Multi-Agent Collaboration:** Cooperação sequencial orquestrada entre os agentes especializados (`Jarvis General`, `Jarvis Developer`, `Jarvis Analyst`, `Jarvis Memory`, `Jarvis System`, `Jarvis Home`, `Jarvis Planner` e `Jarvis Gemma`, acionado explicitamente).
 12. **Error Recovery:** Identificação de causas-raiz em falhas de ferramentas e geração de sugestões automáticas de diagnóstico e remediação.
 
 ---

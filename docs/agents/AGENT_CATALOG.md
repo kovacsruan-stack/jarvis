@@ -61,3 +61,12 @@ Todos os agentes compartilham:
 - System: diagnóstico de conectividade e relatório operacional junto a CPU/RAM/GPU/disco.
 - Planner: gestão de tarefas persistentes e execução de planos, sem contornar aprovações.
 - Em tarefas complexas multidisciplinares, até dois especialistas auxiliares podem produzir análises sem ferramentas; o agente principal continua responsável pela resposta final.
+
+### 8. Jarvis Gemma
+- **Papel:** Raciocínio geral e análise multimodal local com o modelo Gemma 4 E2B.
+- **Modelo:** `gemma4:e2b` via Ollama local.
+- **Ativação:** solicitação explícita do usuário mencionando Gemma; o perfil geral permanece no Qwen 3 1.7B.
+- **Ferramentas:** `get_current_datetime`, `analyze_text`, `display`, `blade`.
+- **Limite de hardware:** o modelo não deve ser carregado se o gerenciador de recursos indicar pressão de RAM/VRAM; a troca para outro provedor permanece sujeita às políticas existentes.
+
+**Proteção de execução do Jarvis Gemma:** se a margem física de RAM/VRAM não permitir carregar o modelo, o turno termina com aviso explícito; não há substituição silenciosa por modelo remoto.

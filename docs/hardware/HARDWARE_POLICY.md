@@ -130,3 +130,24 @@ Quando o probe de GPU falha, o snapshot informa `available=false` e VRAM/modelo 
 ### 5.5. Ajustes globais do Ollama
 
 `OLLAMA_NUM_PARALLEL=1` e `OLLAMA_MAX_LOADED_MODELS=1` são opções a considerar para uma instância dedicada, mas não são gravadas automaticamente pelo JARVIS. A fila local do AgentRunner já limita a uma inferência ativa e oito solicitações aguardando. Qualquer mudança global exige benchmark e reinicialização controlada do serviço.
+## 6. Gemma 4 E2B — política de compatibilidade e segurança
+
+- Modelo local autorizado: `gemma4:e2b`; tamanhos publicados pelo catálogo Ollama variam aproximadamente de 4,6 GB a 7,5 GB, conforme os componentes e a quantização distribuídos.
+- O modelo foi incluído na allowlist local e no perfil de hardware, mas **não substitui o Qwen como modelo geral padrão**.
+- O perfil `Jarvis Gemma` é acionado quando o usuário solicita explicitamente Gemma. A proteção de recursos continua obrigatória antes da inferência.
+- Na medição de 30/11/2026, o host apresentou 15,91 GB de RAM, cerca de 3,2 GB livres, 2.540 MiB de VRAM livres e 43.100 MB de pagefile alocado. A paginação não deve ser tratada como substituta de RAM física.
+- Com essa margem de memória, não se deve forçar o carregamento nem aumentar o pagefile automaticamente. O modelo deve permanecer descarregado quando o gerenciador não confirmar margem suficiente.
+- A instalação dos pesos em disco é independente do carregamento em RAM/VRAM. Inferência real deve ser testada com contexto de 2.048 tokens, uma única inferência ativa e monitoramento de RAM, VRAM, CPU e latência.
+
+### 6.1. Plano de offload misto do Gemma 4 E2B
+
+- Quando não houver outro modelo Ollama iniciado por terceiros, o gerenciador calcula uma divisão CPU/GPU para o Gemma E2B (35 camadas; no máximo 16 camadas GPU).
+- Reserva no mínimo 512 MiB de VRAM para o Windows, driver e composição da área de trabalho.
+- Exige CPU abaixo de 85% e RAM física livre suficiente para o peso estimado das camadas em CPU, margem de 20% e reserva adicional de 1,25 GiB.
+- Usa contexto de 2.048 tokens, até quatro threads de CPU e `keep_alive: 1m`.
+- Se qualquer requisito falhar, o modelo permanece descarregado. O JARVIS não encerra modelos carregados por outros aplicativos.
+- Quando o usuário solicitar explicitamente Gemma e o hardware bloquear a carga, o JARVIS informa o bloqueio em vez de substituir silenciosamente o modelo por um provedor remoto.
+
+### 6.2. Estado observado após a integração
+
+Na verificação final, o Ollama reportou `qwen2.5-coder:3b` ativo, ocupando aproximadamente 2,01 GB de VRAM e deixando 1.476 MiB livres na GTX 1650. O Gemma permaneceu instalado em disco e descarregado. Como o Qwen foi iniciado fora do ciclo gerenciado do JARVIS, o sistema não o encerra automaticamente; a seleção do Gemma permanece bloqueada até existir margem de hardware suficiente.

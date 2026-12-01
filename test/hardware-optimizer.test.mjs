@@ -128,6 +128,7 @@ test('ModelLifecycleManager descarrega modelo ocioso quando VRAM está sob alta 
       }],
     }),
     cpuProbe: async () => 20,
+    memoryProbe: () => ({ totalBytes: 16 * 1024 ** 3, freeBytes: 2 * 1024 ** 3 }),
     ollamaProbe: async () => ({
       status: 'online',
       runningModels: [{ name: 'qwen3:1.7b', size_vram: 1359293444 }],
@@ -164,6 +165,7 @@ test('ModelLifecycleManager não descarrega modelos iniciados por outros aplicat
       }],
     }),
     cpuProbe: async () => 30,
+    memoryProbe: () => ({ totalBytes: 16 * 1024 ** 3, freeBytes: 2 * 1024 ** 3 }),
     ollamaProbe: async () => ({
       status: 'online',
       runningModels: [{ name: 'qwen3:1.7b' }],
@@ -199,6 +201,7 @@ test('ModelLifecycleManager bloqueia troca local quando não consegue liberar VR
       }],
     }),
     cpuProbe: async () => 30,
+    memoryProbe: () => ({ totalBytes: 16 * 1024 ** 3, freeBytes: 2 * 1024 ** 3 }),
     ollamaProbe: async () => ({
       status: 'online',
       runningModels: [{ name: 'qwen3:1.7b' }],
