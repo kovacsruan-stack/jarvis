@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import { DynamicPluginManager, createPluginToolDefinitions } from '../bridge/agent/plugins/dynamic_plugin_manager.mjs';
 import { ToolRegistry } from '../bridge/agent/tools.mjs';
 import { z } from 'zod';
 
-const testDir = path.resolve('test_scratch_plugins');
+const testDir = path.join(os.tmpdir(), 'jarvis_test_plugins_' + process.pid);
 
 test.before(async () => {
   await fs.mkdir(testDir, { recursive: true });

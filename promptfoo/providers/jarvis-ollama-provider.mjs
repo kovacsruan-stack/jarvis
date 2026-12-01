@@ -10,7 +10,7 @@ import { readBoundedResponseText } from '../../bridge/integrations/http.mjs'
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:11434'
 const MAX_RESPONSE_BYTES = 1_000_000
-const DEFAULT_TIMEOUT_MS = 25_000
+const DEFAULT_TIMEOUT_MS = 45_000
 const MAX_TOOL_ROUNDS = 4
 
 const BASIC_TOOL = Object.freeze({

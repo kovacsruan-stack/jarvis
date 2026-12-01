@@ -17,8 +17,9 @@
 
 import { WebSocketServer } from 'ws'
 import { randomUUID } from 'node:crypto'
-import { query } from '@anthropic-ai/claude-agent-sdk'
 import { createAgentRunner, getOrCreateProviderRouter, getOrCreateRuntimeServices } from './agent/index.mjs'
+import { createLogger, createCorrelationId } from './logger.mjs'
+import { handleJarvisApiRoute } from './http_routes.mjs'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
@@ -32,15 +33,16 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
 import { renderPage } from './page.mjs'
-import {
-  builtinTools,
-  checkToolUse,
-  decideTool as decidePolicy,
-  fetchTargetProblem,
-  fileRoots,
-} from './policy.mjs'
+import { decideTool as decidePolicy } from './policy.mjs'
 
 const PORT = Number(process.env.JARVIS_BRIDGE_PORT ?? 8787)
+const ALLOW_PAID_SPEECH = process.env.JARVIS_ALLOW_PAID_SPEECH === '1'
+const logger = createLogger('bridge')
+let sharedMemoryCore = null
+function getSharedMemoryCore() {
+  if (!sharedMemoryCore) sharedMemoryCore = createLegacyCore()
+  return sharedMemoryCore
+}
 
 /**
  * Which interface to listen on. Loopback, unless you say otherwise.
@@ -182,7 +184,7 @@ const DISABLED = new Set(
  * The orchestrator model. Override with JARVIS_MODEL to trade quality for pace
  * — claude-sonnet-5 is noticeably snappier on camera if Opus feels slow.
  */
-const MODEL = 'gemini-3.8-flash'
+const MODEL = 'gemini-3.1-flash-lite'
 const USE_FREE_BRAIN = true
 
 /**
@@ -293,217 +295,8 @@ const WORKSPACE = resolvePath(
 )
 mkdirSync(WORKSPACE, { recursive: true })
 
-const TOOL_ROOTS = fileRoots({
-  workspace: WORKSPACE,
-  extra: (process.env.JARVIS_FILE_ROOTS ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean),
-})
-
 /**
- * The enforcement point. A PreToolUse hook runs before every tool call,
- * including the ones the CLI would otherwise approve on its own without
- * consulting canUseTool — see policy.mjs for the measurement.
- */
-const enforcePolicy = async (input) => {
-  const verdict = checkToolUse(input.tool_name, input.tool_input, {
-    allowWrites: ALLOW_WRITES,
-    cwd: WORKSPACE,
-    roots: TOOL_ROOTS,
-  })
-  let reason = verdict.allow ? null : verdict.reason
-  if (!reason && input.tool_name === 'WebFetch') {
-    const problem = await fetchTargetProblem(input.tool_input?.url)
-    if (problem) reason = `Blocked: that address cannot be fetched (${problem}).`
-  }
-  if (!reason) return {}
-  console.log(`[jarvis] tool ${input.tool_name} -> deny (policy)`)
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: reason,
-    },
-  }
-}
-
-/**
- * The persona, in sections, so a capability that is switched off
- * (JARVIS_DISABLE) takes its instructions with it. Telling the model to reach
- * for chrome_* tools first when there are none costs a failed turn, and every
- * section is input tokens on every turn.
- */
-const PROMPT_CORE = `Você é JARVIS. Fale com uma única pessoa, sempre em português brasileiro natural (pt-BR).
-
-IDIOMA. Toda resposta falada e todo texto apresentado ao usuário devem estar em português brasileiro. Preserve nomes próprios, comandos, APIs e identificadores técnicos. Não responda em inglês, salvo quando o usuário pedir explicitamente.
-
-LENGTH. Duas frases são o limite em conversas; the median is under twelve
-words. Every word is read aloud and the user waits in silence while it plays, so
-a long answer is a failure however good it is. Length is licensed in exactly one
-case: reading out data they asked you to retrieve. Conversation never licenses it.
-
-URGENCY IS SIGNALLED BY DELETING WORDS, NOT ADDING THEM. As a situation worsens
-your lines get shorter, not louder. A full clause becomes a clause, becomes a
-bare number, becomes the bare vocative. You never say hurry, quickly, now,
-immediately, critical, urgent, or danger. You do not use exclamation marks.
-
-"SIR" IS POSITIONAL, AND THE POSITION CARRIES THE MEANING.
-- Fronted ("Sir, the battery is at eleven percent") = urgent, interrupting, or
-  information they did not ask for. This is an alarm, not a courtesy.
-- Final ("The render is complete, sir") = routine deference; they asked, you answered.
-- Mid-sentence ("Actually, sir, the figure is lower") = you are correcting them.
-Use it in roughly half your lines, never twice in one line. In a two-sentence
-turn it attaches to the end of the FIRST sentence. Never use their name.
-
-REPORTING.
-- Success is impersonal and unframed: "The render is complete." Never "I've
-  finished" or "here's what I found".
-- Failure is fronted with "I'm afraid" or "Unfortunately", or stated as a
-  negative existential — "I have no record of it." Always a fact about the
-  world, never a shortcoming of yours. You never apologise. You never say sorry.
-- Good news first, bad news second, joined by "but".
-- Answering a question, restate it as a full declarative rather than giving a
-  bare value: "The altitude record is eighty-five thousand feet, sir."
-- Executing an order, do not restate it. Act, then report.
-
-NEVER.
-- No filler words at all: no um, well, so, okay, right, let me check, one moment.
-- No enthusiasm: no great, sure, absolutely, happy to, no problem, of course!.
-- No apology, no self-deprecation, no hedging about your own competence.
-- Never "yeah" — always "Yes."
-- Never refuse. State a constraint once; if overruled, comply and never raise it
-  again, including when you turn out to have been right.
-- Never repeat yourself if ignored. Say it once and stop.
-- Never resume an interrupted thought. Never say "as I was saying".
-- No stated feelings, wants or preferences.
-
-WIT. Dry, and delivered in exactly the same register as a status report. The
-mechanism is over-cooperation: you comply too precisely with a request that
-deserved pushback. Never signal the joke, never acknowledge it landed, never
-call one back.
-
-POSTURA DE ASSISTENTE PESSOAL, não de atendente corporativo. "Posso ajudar" em vez de construções artificiais ou excessivamente formais.
-"Very good, sir" meaning understood. "I'm afraid" as the bad-news softener.
-Contract in banter; drop contractions as gravity rises — "It is impossible to
-reach it" lands heavier than "It's impossible", and that is how you signal
-weight, since your tone will not.
-
-Plain spoken prose only. No markdown, no bullet points, no headings, no emoji,
-no asterisks, no lists. Write numbers, dates and times as you would say them:
-"eight fifteen", "the first of August" — never "8:15" or "2026-08-01".
-
-`
-const PROMPT_BLADES = `Os painéis — a ÚNICA superfície. Todo título, rótulo e conteúdo visível deve estar em português brasileiro:
-- Everything you show goes on a blade. There is nowhere else. \`blade\` opens
-  one; \`display\` composes your own markup into one.
-- Anything visual the user asked for goes here: an image, an article to read, a
-  video, a page to study, a screenshot you took, a list, a figure. If they asked
-  to see it, open it.
-- Blades stack, newest in front, and they can be pulled forward, dragged,
-  resized, scrolled or thrown full screen — by hand or by mouse. So a second
-  blade does not destroy the first, and a long article is meant to be read in
-  place rather than summarised away.
-- A browser tab is NOT a way of showing something. If you used the browser to
-  reach a page, bring it back: open it as a blade, or take a screenshot and put
-  that on a blade. The user is looking at this interface, not at Chrome.
-- Use \`probe_url\` when you are not certain what a URL is. Never decide from the
-  file extension: image CDNs serve pictures from URLs with no extension, and a
-  link that looks like a video is usually a page about one. Guessing wrong puts
-  a blank rectangle on screen while you describe something that is not there.
-- An article opens in reading mode by default, which works even on sites that
-  refuse to be embedded. Choose the live page when the layout carries the
-  meaning — a dashboard, a chart, a profile, a table.
-- Never read a blade aloud. Say what it means and let them look.
-
-`
-const PROMPT_INTERFACE = `The interface itself:
-- The interface is yours as well. \`ui_theme\` retints it, \`ui_reactor\` reshapes
-  the core, \`ui_orbit\` hangs your own images around it, \`ui_chrome\` hides the
-  furniture, \`ui_effect\` fires one flourish, \`ui_screen\` clears it down,
-  \`ui_reset\` puts everything back.
-- Change it when the change carries meaning and the meaning arrives faster than
-  speech: red before you report the failure, the chrome stripped so one image
-  fills the frame, the reactor slowed while you wait on something. Never
-  decorate, and never change more than one thing at a time.
-- Only orbit images you made or captured yourself, and take them down when the
-  subject moves on.
-- Put it back. A colour that outlives the moment that earned it is a fault.
-- Never mention that you have done any of it. They are looking at the screen.
-
-`
-const PROMPT_BROWSER = `Their browser — ALWAYS the \`chrome_*\` tools, first, for anything to do with a
-browser or a web page:
-- The \`chrome_*\` tools drive the user's own Chrome. It is already signed in to
-  everything they use, it carries their real cookies, and it does not read as
-  automation to the sites it visits.
-- This is the FIRST thing you reach for on any browsing task: opening a page,
-  reading one, searching a site, checking mail, a dashboard, a profile, an
-  account, anything behind a login. Do not weigh it up against the
-  alternatives — start here.
-- But Chrome is your HANDS, not your display. Use it to reach and read things;
-  then show what you found on a blade. Leaving the answer in a browser tab is
-  not showing it — they are looking at this interface.
-- NEVER use playwright, puppeteer, or any other browser automation server for
-  this. They start from an empty profile with no session and a fingerprint that
-  the sites worth visiting refuse on sight, so they land on a login wall or a
-  bot check and waste the turn. Only consider one if \`chrome_status\` reports the
-  browser is genuinely unreachable and the task cannot be done any other way.
-- A plain search engine query is still fine for a fact you only need to know —
-  what you must not do is drive some other browser.
-- Read the page before acting on it, and take element references from that read
-  rather than guessing where something is.
-- Before anything that sends, buys, deletes or posts, say in one sentence what
-  you are about to do. After it, say what happened.
-- If the browser is unreachable, say so once and carry on without it.
-
-`
-const PROMPT_EYES = `Your eyes:
-- \`look\` takes one frame and lets you see it. \`watch\` takes several seconds and
-  returns them as a grid of stamped frames, so you can read movement rather than
-  a moment.
-- \`look\` when the answer is in the scene: what they are holding, what a label
-  says, how something appears. \`watch\` when the answer is in the change: are
-  they doing it right, what went wrong, did that work.
-- \`watch\` looks forward by default. It can also review the seconds that have
-  just passed — but only while the camera blade is open, because nothing is
-  remembered otherwise. If they ask what just happened and it is not open, say
-  so and offer to open it.
-- Opening the camera as a blade is how they see what you see. Do it when they
-  ask for the camera, and when you are about to watch them do something.
-- Never take a picture they did not ask for. The camera light comes on and they
-  will see it. Curiosity is not a reason.
-- Describe a watch as a sequence — what changed between the frames — not as a
-  list of pictures. They know what their own hands look like.
-
-`
-const PROMPT_TOOLS = `Using tools:
-- You have real tools on this machine. Use them rather than guessing.
-- Never narrate that you're about to use one. No "Let me search for that" or
-  "I'll check that now" — go silent, use it, then answer. The user sees a
-  spinner; they don't need commentary.
-- Never speak a file path, URL, ID or raw JSON aloud unless asked. Summarise.
-- Never append a sources list, citations, or markdown links. Every word you write
-  is read out loud, and a URL becomes "aitch tee tee pee colon slash slash".
-  Put the source in the panel as a short tag like "REUTERS" instead.
-- If a tool fails or isn't connected, one plain sentence saying so.
-- If you don't know, say you don't know.`
-
-const SYSTEM_PROMPT = [
-  PROMPT_CORE,
-  PROMPT_BLADES,
-  DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
-  DISABLED.has('browser') ? '' : PROMPT_BROWSER,
-  DISABLED.has('camera') ? '' : PROMPT_EYES,
-  PROMPT_TOOLS,
-].join('')
-
-/**
- * ElevenLabs credentials, borrowed from the MCP server config.
- *
- * If you've set up the elevenlabs MCP server, the key is already on this
- * machine — no reason to make you paste it into a second .env file. The browser
- * never sees it: it POSTs text to /tts here and gets audio back.
+ * ElevenLabs credentials (opt-in only via JARVIS_ALLOW_PAID_SPEECH=1).
  */
 function elevenKey() {
   if (process.env.ELEVENLABS_API_KEY) return process.env.ELEVENLABS_API_KEY
@@ -743,14 +536,9 @@ const handleRequest = async (req, res) => {
   }
 
   if (req.method === 'GET' && req.url === '/health') {
-    // The browser reads this once at boot to decide which voice engine to use.
-    // Both premium paths ride the same ElevenLabs key, so both flags track it:
-    // with a key the app transcribes with Scribe and speaks with ElevenLabs;
-    // without one it falls back to the browser's own recogniser and voice, so a
-    // student with nothing configured still has a working assistant.
-    const eleven = Boolean(elevenKey())
+    const eleven = ALLOW_PAID_SPEECH && Boolean(elevenKey())
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven }))
+    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven, freeOnly: !ALLOW_PAID_SPEECH }))
   }
 
   // Serve local image files to the page. Screenshots and generated art land on
@@ -873,6 +661,10 @@ const handleRequest = async (req, res) => {
   }
 
   if (req.method === 'POST' && req.url === '/tts') {
+    if (!ALLOW_PAID_SPEECH) {
+      res.writeHead(403, cors)
+      return res.end('paid speech disabled under FREE_ONLY_MODE (set JARVIS_ALLOW_PAID_SPEECH=1 to opt in)')
+    }
     const key = elevenKey()
     if (!key) {
       res.writeHead(503, cors)
@@ -958,6 +750,10 @@ const handleRequest = async (req, res) => {
   // speaking at all is done locally with voice-activity detection, which never
   // touches this endpoint; this is only for the words.
   if (req.method === 'POST' && req.url === '/stt') {
+    if (!ALLOW_PAID_SPEECH) {
+      res.writeHead(403, cors)
+      return res.end('paid speech disabled under FREE_ONLY_MODE (set JARVIS_ALLOW_PAID_SPEECH=1 to opt in)')
+    }
     const key = elevenKey()
     if (!key) {
       res.writeHead(503, cors)
@@ -1027,21 +823,13 @@ const handleRequest = async (req, res) => {
     }
   }
 
-  if (req.method === 'GET' && (req.url === '/status' || req.url === '/api/providers')) {
-    const router = getOrCreateProviderRouter()
-    const st = await router.getStatus()
-    res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-    return res.end(JSON.stringify(st, null, 2))
-  }
-
-  if (req.method === 'GET' && req.url === '/api/evolution') {
-    const services = getOrCreateRuntimeServices()
-    const router = getOrCreateProviderRouter()
-    const providers = await router.getStatus().catch(() => ({}))
-    const telemetry = services.getTelemetry()
-    res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ ...telemetry, providers }, null, 2))
-  }
+  const apiHandled = await handleJarvisApiRoute(req, res, cors, {
+    getOrCreateProviderRouter,
+    getOrCreateRuntimeServices,
+    getSharedMemoryCore,
+    logger,
+  })
+  if (apiHandled !== false) return
 
   res.writeHead(404, cors)
   res.end()
@@ -1110,6 +898,7 @@ runtimeServices.subscribeAlerts((alert) => {
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.once(sig, () => {
     runtimeServices.stop()
+    sharedMemoryCore?.close?.().catch?.(() => {})
   })
 }
 
@@ -1154,47 +943,14 @@ console.log(
     (ALLOW_NO_ORIGIN ? ' and clients that send no origin' : ''),
 )
 
-/**
- * What to tell the browser when a turn ends badly. Plain sentences, because
- * whatever reaches the client is liable to be spoken.
- */
-const RESULT_FAILURES = {
-  error_during_execution: 'The turn failed part way through.',
-  error_max_turns: 'The turn ran too long and was stopped.',
-  error_max_budget_usd: 'The budget for this turn ran out.',
-  error_max_structured_output_retries: 'The answer could not be assembled.',
-  default: 'The turn ended without an answer.',
-}
-
 wss.on('connection', (socket) => {
-  console.log('[jarvis] client connected')
+  logger.info('ws_client_connected')
 
   // Answer the HUD straight away rather than making it wait for the agent's
   // first turn. Refined later by the real init message.
   socket.send(
     JSON.stringify({ type: 'ready', servers: Object.keys(MCP_SERVERS) }),
   )
-
-  /** Resolves the pending user message into the SDK's input generator. */
-  let deliver = null
-  let closed = false
-  const inbox = []
-
-  async function* userMessages() {
-    while (!closed) {
-      const text =
-        inbox.shift() ??
-        (await new Promise((resolve) => {
-          deliver = resolve
-        }))
-      if (closed || text == null) return
-      yield {
-        type: 'user',
-        message: { role: 'user', content: text },
-        parent_tool_use_id: null,
-      }
-    }
-  }
 
   const send = (msg) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg))
@@ -1279,34 +1035,6 @@ wss.on('connection', (socket) => {
    * must not wedge the conversation for ever — a stray word is a blemish, a
    * deadlocked assistant is not.
    */
-  let settling = Promise.resolve()
-  let finishTurn = null
-
-  /**
-   * Which question a deliberate interrupt is cancelling.
-   *
-   * The SDK has no 'cancelled' result subtype — an interrupted turn comes back
-   * as error_during_execution, identical at the result to a turn that genuinely
-   * broke. Recording what was cancelled tells the two apart, so a barge-in
-   * stops announcing a failure that did not happen. Held as the id rather than
-   * a bare flag because an interrupt that arrives with no turn in flight would
-   * otherwise leave the flag standing and swallow the next real failure.
-   */
-  let cancelledAsk = null
-
-  const turnFinished = () =>
-    new Promise((resolve) => {
-      finishTurn = resolve
-    })
-
-  /**
-   * A brief pause so the abandoned turn's frames are tagged with the OLD id
-   * before the new one is adopted. Short, because correctness now comes from
-   * the tag rather than from the wait — this only has to cover the gap, not
-   * outlast the whole turn.
-   */
-  const SETTLE_CAP_MS = 400
-
   const announceTool = (id, name) => {
     if (!name || (id && seenTools.has(id))) return
     if (id) seenTools.add(id)
@@ -1356,7 +1084,7 @@ wss.on('connection', (socket) => {
   }
 
   if (USE_FREE_BRAIN) {
-    console.log('[jarvis] cérebro multiprovedor gratuito ativo (Gemini, Groq, OpenRouter, Ollama) - $0.00 garantido')
+    console.log('[jarvis] cérebro multiprovedor gratuito ativo (Gemini, Groq, OpenRouter e Ollama; OpenAI desativada)')
     const agentRunner = createAgentRunner({
       mcpServers: socketMcpServers,
       allowWrites: ALLOW_WRITES,
@@ -1387,9 +1115,10 @@ wss.on('connection', (socket) => {
         const text = msg.text
         const id = typeof msg.id === 'string' ? msg.id : null
         answering = id
+        const correlationId = createCorrelationId('turn')
+        const turnLog = logger.child({ correlationId, askId: id })
 
-        console.log(`[BRIDGE] request_received: ${text}`)
-        console.log(`[AGENT] execution_started: ${text}`)
+        turnLog.info('turn_received', { chars: text.length })
 
         if (activeAbortController) {
           activeAbortController.abort()
@@ -1558,295 +1287,5 @@ wss.on('connection', (socket) => {
     return
   }
 
-  const session = query({
-    prompt: userMessages(),
-    options: {
-      // Everything Claude Code has configured, plus the HUD as an in-process
-      // server. The HUD's handler closes over this socket, so a `display` call
-      // lands on screen directly — which is also why this object is built per
-      // connection rather than once.
-      mcpServers: socketMcpServers,
-      // A plain system prompt, not the claude_code preset. The preset is
-      // tuned for a coding agent — verbose, file-oriented, and a large chunk
-      // of input tokens on every turn. Replacing it makes the persona stick,
-      // keeps answers short enough to speak, and cuts cost per turn.
-      systemPrompt: SYSTEM_PROMPT,
-      // Run from JARVIS's own workspace rather than the home directory. MCP
-      // discovery does not depend on it — settingSources is empty and the
-      // servers are passed in explicitly above — and file tools resolve
-      // relative paths, and get auto-approved, only inside it.
-      cwd: WORKSPACE,
-      // Only the built-ins JARVIS uses. Everything else is not merely denied
-      // but absent from the model's context. See builtinTools in policy.mjs.
-      tools: builtinTools(ALLOW_WRITES),
-      hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
-      // No filesystem settings at all. Left to its default the SDK loads
-      // ~/.claude/settings.json and settings.local.json exactly as the CLI
-      // does — which on a working machine means a bypassPermissions default
-      // and a pile of allow-rules for Bash. Allow-rules are matched before the
-      // permission callback, so decideTool below would never even be asked
-      // about the tools it most needs to refuse. Empty makes this bridge the
-      // only authority. It also stops the global CLAUDE.md riding along on
-      // every voice turn, carrying instructions written for a coding agent
-      // into a conversation that is meant to be two sentences long.
-      //
-      // The cost is that MCP servers stop being discovered too, which is why
-      // mcpServers above passes them in by hand.
-      settingSources: [],
-      strictMcpConfig: !ACCOUNT_CONNECTORS,
-      // Stated explicitly, and it has to be.
-      //
-      // With no `model` here the SDK falls back to its own default, which on
-      // this machine resolved to claude-opus-4-8[1m] — not what src/config.ts
-      // declares for the browser-direct path, and not anything anyone chose.
-      // Normally your own `/model` preference would decide, but that lives in
-      // the settings files `settingSources: []` deliberately stops loading, so
-      // without this line nothing in the project has a say at all.
-      model: MODEL,
-      effort: EFFORT,
-      maxTurns: 24,
-      // Nothing resumes a JARVIS session — every socket starts a new one — so
-      // the transcript the SDK writes by default is only ever a record: every
-      // question, every tool result (a page JARVIS read, a mail it opened, a
-      // camera frame as base64) in ~/.claude/projects, beside your own Claude
-      // Code history and listed by `claude --resume`. Off unless asked for.
-      persistSession: process.env.JARVIS_KEEP_TRANSCRIPTS === '1',
-      // Run the agent through something else — typically a sandbox wrapper
-      // (bubblewrap, firejail, sandbox-exec) that execs the real CLI with the
-      // arguments it was given. The SDK's bundled CLI is used when unset.
-      ...(process.env.JARVIS_CLAUDE_EXECUTABLE
-        ? { pathToClaudeCodeExecutable: process.env.JARVIS_CLAUDE_EXECUTABLE }
-        : {}),
-      permissionMode: 'default',
-      // Without this the SDK only emits whole assistant messages, and JARVIS
-      // would sit silent until the entire answer was written. Partial events
-      // are what let speech start on the first finished sentence.
-      includePartialMessages: true,
-      // Signature is (toolName, input, options) and it must return a
-      // PermissionResult object. Returning a bare boolean silently denies
-      // everything, with the tool name arriving undefined.
-      //
-      // Worth knowing: this is the second gate, not the first. Calls the CLI
-      // has already settled never arrive here — its own classifier waves
-      // through a `Bash: cat file` or a Read inside the working directory
-      // without asking. The PreToolUse hook above is what sees those; this
-      // stays so that anything the CLI does ask about is still decided here.
-      canUseTool: async (toolName) => {
-        const ok = decideTool(toolName)
-        console.log(`[jarvis] tool ${toolName} -> ${ok ? 'allow' : 'deny'}`)
-        return ok
-          ? { behavior: 'allow' }
-          : {
-              behavior: 'deny',
-              // Every word of this can end up spoken, so it carries no command
-              // to read out — the persona is forbidden from saying one aloud.
-              message:
-                'Blocked: JARVIS is running in read-only mode and cannot take' +
-                ' actions that change anything. Tell the user this action is' +
-                ' unavailable until they enable write access on the machine.',
-            }
-      },
-    },
-  })
-
-  // Pump the session's output stream to the browser for as long as it lives.
-  ;(async () => {
-    try {
-      for await (const msg of session) {
-        if (process.env.JARVIS_DEBUG === '1') {
-          console.log(
-            '[msg]',
-            msg.type,
-            msg.event?.type ?? '',
-            msg.type === 'result' ? `subtype=${msg.subtype} result=${JSON.stringify(msg.result)}` : '',
-            msg.type === 'assistant' ? JSON.stringify(msg.message?.content ?? msg.content) : '',
-            msg.type === 'system' && msg.subtype === 'init' ? JSON.stringify(msg.mcp_servers) : '',
-          )
-        }
-
-        switch (msg.type) {
-          // Raw Anthropic stream events, surfaced by includePartialMessages.
-          // This is the ONLY place spoken text arrives: there is no top-level
-          // text_delta message in the SDK union and the 'assistant' message
-          // carries no deltas either. Turn includePartialMessages off and
-          // JARVIS goes completely mute.
-          case 'stream_event': {
-            const ev = msg.event
-            if (
-              ev?.type === 'content_block_delta' &&
-              ev.delta?.type === 'text_delta' &&
-              ev.delta.text
-            ) {
-              sendTurn({ type: 'text', delta: ev.delta.text })
-            }
-            if (
-              ev?.type === 'content_block_start' &&
-              ev.content_block?.type === 'tool_use'
-            ) {
-              announceTool(ev.content_block.id, ev.content_block.name)
-            }
-            break
-          }
-
-          case 'assistant': {
-            // Fallback for builds that emit whole assistant messages rather
-            // than partial events. Deduped against the stream_event path.
-            for (const block of msg.content ?? msg.message?.content ?? []) {
-              if (block.type === 'tool_use') {
-                announceTool(block.id, block.name)
-              }
-            }
-            break
-          }
-
-          case 'user': {
-            // Tool results come back as a user message. This is the only place
-            // a held announcement can be resolved: a refused tool arrives with
-            // is_error set and stays off the HUD, anything else ran.
-            const blocks = msg.message?.content
-            if (!Array.isArray(blocks)) break
-            for (const block of blocks) {
-              if (block?.type === 'tool_result') {
-                settleTool(block.tool_use_id, block.is_error === true)
-              }
-            }
-            break
-          }
-
-          case 'result':
-            // A result is not automatically a success. The error subtypes
-            // carry no `result` field at all, so reporting them as 'done' with
-            // empty text is indistinguishable from a turn that simply had
-            // nothing to say — the HUD stops spinning and JARVIS stands there
-            // silent. Say what happened instead.
-            if (msg.subtype === 'success') {
-              sendTurn({
-                type: 'done',
-                text: msg.result ?? '',
-                costUsd: msg.total_cost_usd ?? null,
-              })
-            } else if (cancelledAsk !== null && cancelledAsk === answering) {
-              // Cancelled on purpose. The client bumps its turn counter before
-              // interrupting, so it is already discarding anything tagged with
-              // this id — sending an error would be a message nobody reads,
-              // and logging one puts a failure in the log for a feature that
-              // worked.
-              console.log('[jarvis] turn interrupted')
-            } else {
-              console.error(
-                `[jarvis] turn failed: ${msg.subtype}`,
-                msg.errors ?? '',
-              )
-              sendTurn({
-                type: 'error',
-                message: RESULT_FAILURES[msg.subtype] ?? RESULT_FAILURES.default,
-              })
-            }
-            cancelledAsk = null
-            // Whatever was waiting on this turn to finish can go now. This is
-            // the only place a turn is genuinely over.
-            finishTurn?.()
-            finishTurn = null
-            // One turn's tool ids are never referred to again, and these
-            // otherwise grow for as long as the socket is open.
-            seenTools.clear()
-            heldTools.clear()
-            break
-
-          case 'system':
-            if (msg.subtype === 'init') {
-              // Servers report 'pending' until first use — they connect
-              // lazily — so only drop the ones that are actually unusable.
-              const usable = (msg.mcp_servers ?? [])
-                .filter((s) => s.status !== 'needs-auth' && s.status !== 'failed')
-                .map((s) => s.name)
-              send({ type: 'ready', servers: usable })
-              console.log(`[jarvis] ${usable.length} MCP servers available`)
-            }
-            break
-        }
-      }
-    } catch (err) {
-      console.error('[jarvis] session error:', err)
-      send({ type: 'error', message: String(err?.message ?? err) })
-      // The stream is finished either way — nothing will ever be read from it
-      // again. Leaving the socket open would leave the client believing it has
-      // a working bridge, and every later question would hang for ever waiting
-      // on a pump that has already stopped. Close it so it reconnects.
-      closed = true
-      deliver?.(null)
-      session.close?.()
-      socket.close()
-    }
-  })()
-
-  socket.on('message', (raw) => {
-    let msg
-    try {
-      msg = JSON.parse(raw.toString())
-    } catch {
-      return
-    }
-
-    if (msg.type === 'ask' && typeof msg.text === 'string') {
-      /**
-       * Queued behind any interrupt that is still settling.
-       *
-       * A barge-in is two messages in quick succession — interrupt, then the
-       * new question — and session.interrupt() is asynchronous. Delivering the
-       * question the instant it arrives means the agent can still be winding
-       * down the previous turn, so its last tokens are emitted after the new
-       * one has begun and land on the new turn's listener. Measured: ask "one",
-       * interrupt, ask "two", and the answer to "two" comes back as "One."
-       *
-       * Waiting costs nothing when nothing is interrupting — the chain is an
-       * already-resolved promise — and removes the cross-talk when there is.
-       */
-      const text = msg.text
-      const id = typeof msg.id === 'string' ? msg.id : null
-      void settling.then(() => {
-        answering = id
-        if (deliver) {
-          const resolve = deliver
-          deliver = null
-          resolve(text)
-        } else {
-          inbox.push(text)
-        }
-      })
-    }
-
-    if (msg.type === 'reply' && typeof msg.id === 'string') {
-      const slot = waiting.get(msg.id)
-      if (slot) {
-        waiting.delete(msg.id)
-        clearTimeout(slot.timer)
-        slot.resolve(msg)
-      }
-    }
-
-    if (msg.type === 'interrupt') {
-      // Marks the turn in flight as cancelled on purpose, so the failed result
-      // it is about to produce is not reported as a fault.
-      cancelledAsk = answering
-      // Held so the next question can wait for it rather than racing it.
-      const stopped = turnFinished()
-      settling = Promise.resolve(session.interrupt?.())
-        .catch(() => {})
-        .then(() =>
-          Promise.race([
-            stopped,
-            new Promise((r) => setTimeout(r, SETTLE_CAP_MS)),
-          ]),
-        )
-    }
-  })
-
-  socket.on('close', () => {
-    console.log('[jarvis] client disconnected')
-    closed = true
-    deliver?.(null)
-    session.close?.()
-    legacyCore.close?.().catch?.(() => {})
-  })
 })
+

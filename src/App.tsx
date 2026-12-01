@@ -8,7 +8,7 @@ import * as music from './lib/music'
 import { listenForClap } from './lib/clap'
 import * as camera from './lib/camera'
 import * as kokoro from './lib/kokoro'
-import { TTS_ENGINE } from './config'
+import { BRIDGE_HTTP_URL, TTS_ENGINE } from './config'
 import { forTool, attention } from './lib/fillers'
 import {
   ask,
@@ -628,6 +628,16 @@ export default function App() {
     // In bridge mode the conversation lives in the agent session, which is tied
     // to the socket — so a drop silently wipes his memory while the transcript
     // on screen still shows it. Better to say so than to let him quietly forget.
+    const syncOfflineMode = () => {
+      fetch(`${BRIDGE_HTTP_URL}/api/evolution`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && typeof data.offlineMode === 'boolean') {
+            store.getState().setOfflineMode(data.offlineMode)
+          }
+        })
+        .catch(() => {})
+    }
     watchConnection((state) => {
       if (state === 'lost') {
         store.getState().setError('Conexão com o serviço local perdida — reconectando.')
@@ -635,6 +645,9 @@ export default function App() {
         store
           .getState()
           .setError('Conexão restabelecida. A conversa anterior não foi recuperada.')
+        syncOfflineMode()
+      } else if (state === 'open') {
+        syncOfflineMode()
       }
     })
     const warming = warm().catch((err: Error) => s.setError(err.message))

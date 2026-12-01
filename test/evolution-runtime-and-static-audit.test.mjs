@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import os from 'node:os'
 import fs from 'node:fs/promises'
 import {
   SelfCodingSandboxManager,
@@ -15,8 +16,8 @@ import {
   createAgentRunner,
 } from '../bridge/agent/index.mjs'
 
-const testRoot = path.resolve('test_scratch_evolution_40')
-const sandboxRoot = path.resolve('test_scratch_evolution_40_sandboxes')
+const testRoot = path.join(os.tmpdir(), 'jarvis_test_evolution_40_' + process.pid)
+const sandboxRoot = path.join(os.tmpdir(), 'jarvis_test_evolution_40_sandboxes_' + process.pid)
 
 test.before(async () => {
   await fs.mkdir(testRoot, { recursive: true })

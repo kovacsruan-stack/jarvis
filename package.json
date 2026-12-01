@@ -2,7 +2,7 @@
   "name": "jarvis",
   "private": true,
   "version": "0.0.0",
-  "description": "A browser voice assistant with an Iron Man holographic interface, driven by Claude Code through a small Node bridge.",
+  "description": "JARVIS Desktop 4.0 — Assistente pessoal multimodal local-first com interface holográfica, cérebro multiprovedor gratuito e auto-programação isolada.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -24,6 +24,7 @@
     "bridge:writes": "node bridge/server.mjs --writes",
     "setup": "node scripts/setup.mjs",
     "desktop": "electron .",
+    "dist": "npm run build && npx --yes electron-builder --win",
     "test:promptfoo": "node scripts/run-promptfoo-eval.mjs",
     "test:brain:live": "node scripts/run-live-brain-diagnostic.mjs"
   },

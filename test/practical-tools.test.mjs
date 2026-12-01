@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import os from 'node:os'
 import fs from 'node:fs/promises'
 import { PracticalTools } from '../bridge/agent/practical_tools.mjs'
 
-const testDir = path.resolve('test_scratch_practical')
+const testDir = path.join(os.tmpdir(), 'jarvis_test_practical_' + process.pid)
 
 test.before(async () => {
   await fs.mkdir(testDir, { recursive: true })

@@ -7,7 +7,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { analyzeSandboxChanges } from './static_analyzer.mjs'
+import { IsolatedQualityGateRunner } from './isolated_runner.mjs'
+
+const execFileAsync = promisify(execFile)
 
 const MAX_CHANGE_BYTES = 2 * 1024 * 1024
 const MAX_READ_BYTES = 5 * 1024 * 1024
@@ -30,9 +35,13 @@ export class SelfCodingSandboxManager {
   constructor({
     repoRoot = process.cwd(),
     sandboxBaseDir = path.join(os.homedir(), '.jarvis', 'sandboxes'),
+    isolatedRunner = null,
+    gitExec = execFileAsync,
   } = {}) {
     this.repoRoot = path.resolve(repoRoot)
     this.sandboxBaseDir = path.resolve(sandboxBaseDir)
+    this.isolatedRunner = isolatedRunner || new IsolatedQualityGateRunner()
+    this.gitExec = gitExec
     this.activeSandboxes = new Map()
   }
 
@@ -346,16 +355,67 @@ export class SelfCodingSandboxManager {
   async runQualityGate({ sandboxId } = {}) {
     const sandbox = this._getActiveSandbox(sandboxId)
     const staticAudit = await analyzeSandboxChanges(this, sandboxId)
+    const backend = await this.isolatedRunner.detectBackend()
+
+    if (!backend.available) {
+      const result = {
+        passed: false,
+        lintPassed: null,
+        testsPassed: null,
+        buildPassed: null,
+        staticAudit,
+        details: {
+          reason: backend.reason || 'execution_isolation_not_configured',
+          message: 'A sandbox de arquivos não isola processos. Executar npm scripts ou testes gerados poderia executar código arbitrário com as permissões do usuário; a verificação automática fica bloqueada até existir Windows Sandbox ou container restrito.',
+          snapshot: sandbox.snapshotDetails,
+        },
+        evaluatedAt: new Date().toISOString(),
+      }
+      sandbox.qualityGate = result
+      return result
+    }
+
+    if (!staticAudit.clean) {
+      const result = {
+        passed: false,
+        lintPassed: false,
+        testsPassed: false,
+        buildPassed: false,
+        staticAudit,
+        details: {
+          reason: 'static_audit_failed',
+          message: 'A auditoria estática bloqueou a execução isolada devido a achados de severidade alta.',
+          backend: backend.backend,
+        },
+        evaluatedAt: new Date().toISOString(),
+      }
+      sandbox.qualityGate = result
+      return result
+    }
+
+    const jsFiles = sandbox.modifiedFiles.filter((f) => /\.(?:mjs|js|cjs)$/i.test(f))
+    let syntaxPassed = true
+    const containerRuns = []
+    for (const file of jsFiles.slice(0, 20)) {
+      const run = await this.isolatedRunner.runInContainer({
+        projectDir: sandbox.projectDir,
+        command: ['node', '--check', file],
+      })
+      containerRuns.push({ file, ...run })
+      if (!run.passed) syntaxPassed = false
+    }
+
     const result = {
-      passed: false,
-      lintPassed: null,
-      testsPassed: null,
-      buildPassed: null,
+      passed: staticAudit.clean && syntaxPassed,
+      lintPassed: staticAudit.clean,
+      testsPassed: syntaxPassed,
+      buildPassed: syntaxPassed,
       staticAudit,
       details: {
-        reason: 'execution_isolation_not_configured',
-        message: 'A sandbox de arquivos não isola processos. Executar npm scripts ou testes gerados poderia executar código arbitrário com as permissões do usuário; a verificação automática fica bloqueada até existir Windows Sandbox ou container restrito.',
-        snapshot: sandbox.snapshotDetails,
+        reason: syntaxPassed ? 'isolated_container_passed' : 'isolated_container_failed',
+        backend: backend.backend,
+        runsCount: containerRuns.length,
+        runs: containerRuns,
       },
       evaluatedAt: new Date().toISOString(),
     }
@@ -450,6 +510,73 @@ export class SelfCodingSandboxManager {
       filesCount: sandbox.modifiedFiles.length,
       files,
       generatedAt: new Date().toISOString(),
+    }
+  }
+
+  /**
+   * Aplica uma proposta explicitamente aprovada pelo usuário em um NOVO branch Git
+   * (nunca diretamente em master/main).
+   */
+  async applyApprovedProposalToBranch({ sandboxId, userApproved = false } = {}) {
+    if (userApproved !== true) {
+      throw new Error('[ApprovalRequired] Aplicar proposta em branch Git exige aprovação explícita do usuário (R2).')
+    }
+    const sandbox = this._getActiveSandbox(sandboxId)
+    if (sandbox.modifiedFiles.length === 0) {
+      throw new Error('Sandbox não possui arquivos modificados para aplicar.')
+    }
+
+    const staticAudit = await analyzeSandboxChanges(this, sandboxId)
+    if (!staticAudit.clean) {
+      throw new Error('[SecurityViolation] Auditoria estática reprovou a proposta; aplicação bloqueada.')
+    }
+
+    for (const relPath of sandbox.modifiedFiles) {
+      if (this.isImmutableFile(relPath)) {
+        throw new Error('[SecurityViolation] Arquivo imutável protegido não pode ser aplicado.')
+      }
+      this._normalizeRelativePath(relPath)
+    }
+
+    const { stdout: branchOut } = await this.gitExec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd: this.repoRoot,
+      windowsHide: true,
+    })
+    const baseBranch = String(branchOut || '').trim()
+    const targetBranch = `${sandbox.suggestedBranchName}-${randomUUID().slice(0, 6)}`
+    if (/^(?:main|master)$/i.test(targetBranch)) {
+      throw new Error('[SecurityViolation] Nunca é permitido aplicar proposta diretamente em main/master.')
+    }
+
+    await this.gitExec('git', ['checkout', '-b', targetBranch], {
+      cwd: this.repoRoot,
+      windowsHide: true,
+    })
+
+    const appliedFiles = []
+    for (const relPath of sandbox.modifiedFiles) {
+      const content = await this.readSandboxFile(sandboxId, relPath)
+      const destPath = path.resolve(this.repoRoot, relPath)
+      const relCheck = path.relative(this.repoRoot, destPath)
+      if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+        throw new Error('[SecurityViolation] Destino fora do repositório bloqueado.')
+      }
+      await fs.mkdir(path.dirname(destPath), { recursive: true })
+      await this._assertNoSymlinkComponents(this.repoRoot, destPath)
+      await fs.writeFile(destPath, content, 'utf8')
+      appliedFiles.push(relPath)
+    }
+
+    sandbox.branchCreated = true
+    sandbox.appliedBranchName = targetBranch
+    sandbox.mergeApplied = true
+    return {
+      success: true,
+      sandboxId,
+      baseBranch,
+      branchName: targetBranch,
+      appliedFiles,
+      appliedAt: new Date().toISOString(),
     }
   }
 

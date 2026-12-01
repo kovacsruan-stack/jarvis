@@ -249,8 +249,11 @@ type State = {
   ui: UiState
   /** Transient proactive alert emitted by the autonomous background scheduler. */
   proactiveAlert: ProactiveAlert | null
+  /** True when cloud providers are offline and JARVIS is operating on local Ollama only. */
+  offlineMode: boolean
 
   setProactiveAlert: (a: ProactiveAlert | null) => void
+  setOfflineMode: (offline: boolean) => void
   setVoice: (v: string) => void
   setGestures: (on: boolean) => void
   setLooking: (why: string | null) => void
@@ -298,8 +301,10 @@ export const useStore = create<State>((set) => ({
   bootNote: '',
   ui: defaultUi(),
   proactiveAlert: null,
+  offlineMode: false,
 
   setProactiveAlert: (proactiveAlert) => set({ proactiveAlert }),
+  setOfflineMode: (offlineMode) => set({ offlineMode }),
   setVoice: (voice) => set({ voice }),
   setGestures: (gestures) => set({ gestures }),
   setLooking: (looking) => set({ looking }),

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import { SoftwareEngineeringTeam, createSoftwareTeamToolDefinitions } from '../bridge/agent/self_coding/software_team_pipeline.mjs';
 import { SelfCodingSandboxManager } from '../bridge/agent/self_coding/sandbox_manager.mjs';
 
-const testDir = path.resolve('test_scratch_team');
+const testDir = path.join(os.tmpdir(), 'jarvis_test_team_' + process.pid);
 
 test.before(async () => {
   await fs.mkdir(testDir, { recursive: true });
@@ -65,13 +66,13 @@ test('createSoftwareTeamToolDefinitions: exige executor real e conduz 3 fases qu
     /Nenhum executor de agente real/,
   )
 
-  // Com executor conectado via getAgentRunner deve conduzir o fluxo completo
-  const executedPrompts = []
+  // Com executor conectado via getAgentRunner deve conduzir o fluxo completo com papéis e ferramentas restritas
+  const executedCalls = []
   const connectedDefs = createSoftwareTeamToolDefinitions({
     sandboxManager,
     getAgentRunner: () => ({
-      _runTurn: async ({ messages, send }) => {
-        executedPrompts.push(messages[0].content)
+      _runTurn: async ({ messages, model, restrictToolNames, send }) => {
+        executedCalls.push({ content: messages[0].content, model, restrictToolNames })
         send({ type: 'delta', text: 'Saída estruturada do agente' })
       },
     }),
@@ -79,6 +80,30 @@ test('createSoftwareTeamToolDefinitions: exige executor real e conduz 3 fases qu
   const res = await connectedDefs[0].handler({ taskDescription: 'Implementar cálculo estatístico' })
   assert.equal(res.completed, true)
   assert.equal(res.phasesCount, 3)
-  assert.equal(executedPrompts.length, 3)
+  assert.equal(executedCalls.length, 3)
+  assert.equal(executedCalls[0].model, 'qwen3:1.7b')
+  assert.equal(executedCalls[1].model, 'qwen2.5-coder:3b')
+  assert.equal(executedCalls[2].model, 'qwen3:1.7b')
+  for (const call of executedCalls) {
+    assert.ok(Array.isArray(call.restrictToolNames))
+    assert.equal(call.restrictToolNames.includes('develop_software_feature'), false)
+  }
   if (res.sandboxId) await sandboxManager.discardSandbox(res.sandboxId)
+})
+
+test('SoftwareEngineeringTeam: bloqueia recursão de developFeature', async () => {
+  const team = new SoftwareEngineeringTeam()
+  await assert.rejects(
+    () => team.developFeature({
+      taskDescription: 'Tarefa externa',
+      executeAgentTurn: async () => {
+        await team.developFeature({
+          taskDescription: 'Chamada recursiva',
+          executeAgentTurn: async () => ({ text: 'nao deve rodar' }),
+        })
+        return { text: 'ok' }
+      },
+    }),
+    /RecursionBlocked/,
+  )
 })

@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import os from 'node:os';
 import fs from 'node:fs/promises';
 import { SelfCodingSandboxManager, IMMUTABLE_CORE_FILES } from '../bridge/agent/self_coding/sandbox_manager.mjs';
 import { EngineeringTools, createEngineeringToolDefinitions } from '../bridge/agent/self_coding/engineering_tools.mjs';
 
-const testDir = path.resolve('test_scratch_self_coding');
-const sandboxDir = path.resolve('test_scratch_self_coding_sandboxes');
+const testDir = path.join(os.tmpdir(), 'jarvis_test_self_coding_' + process.pid);
+const sandboxDir = path.join(os.tmpdir(), 'jarvis_test_self_coding_sandboxes_' + process.pid);
 
 test.before(async () => {
   await fs.mkdir(testDir, { recursive: true });

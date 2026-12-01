@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { JARVIS_SYSTEM_PROMPT } from '../bridge/agent/agent_runner.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const CONFIG_PATH = join(ROOT, 'promptfooconfig.yaml')
@@ -30,11 +31,45 @@ if (!existsSync(PROMPTFOO_ENTRYPOINT)) {
 
 const config = readFileSync(CONFIG_PATH, 'utf8')
 const model = config.match(/^\s*model:\s*([^\s#]+)/m)?.[1] ?? 'não identificado'
+const ollamaUrl = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '')
 
 console.log('[*] Iniciando avaliação com Promptfoo local...')
 console.log('[*] Configuração:', CONFIG_PATH)
 console.log('[*] Modo: Ollama local; modelo:', model)
 console.log('[*] Nenhum provedor remoto será usado.')
+
+async function warmupOllamaModel(targetModel) {
+  if (!targetModel || targetModel === 'não identificado') return
+  const startedAt = Date.now()
+  process.stdout.write(`[*] Aquecendo modelo local ${targetModel} no Ollama... `)
+  try {
+    const response = await fetch(`${ollamaUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: targetModel,
+        messages: [
+          { role: 'system', content: JARVIS_SYSTEM_PROMPT },
+          { role: 'user', content: 'Responda apenas ok.' },
+        ],
+        stream: false,
+        keep_alive: '5m',
+        options: { num_predict: 2, temperature: 0 },
+      }),
+      signal: AbortSignal.timeout(60_000),
+    })
+    if (response.ok) {
+      await response.json().catch(() => {})
+      console.log(`pronto (${Date.now() - startedAt}ms).`)
+    } else {
+      console.log(`aviso HTTP ${response.status} (prosseguindo).`)
+    }
+  } catch (err) {
+    console.log(`indisponível (${err?.message || 'timeout'}; prosseguindo).`)
+  }
+}
+
+await warmupOllamaModel(model)
 console.log('')
 
 const child = spawn(

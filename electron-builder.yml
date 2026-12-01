@@ -1,0 +1,24 @@
+appId: com.jarvis.desktop
+productName: JARVIS Desktop
+directories:
+  output: release
+files:
+  - dist/**/*
+  - desktop/**/*
+  - bridge/**/*
+  - core/python/src/**/*
+  - core/python/worker.py
+  - package.json
+  - '!**/*.bak.*'
+  - '!**/__pycache__/**'
+  - '!test/**'
+  - '!.backups/**'
+win:
+  target:
+    - nsis
+    - portable
+  icon: desktop/jarvis-tray.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true

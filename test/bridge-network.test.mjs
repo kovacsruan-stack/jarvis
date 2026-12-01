@@ -174,3 +174,23 @@ test('exposes read-only /api/evolution telemetry on loopback and blocks foreign 
   assert.equal(await get(bridge.port, '/api/evolution', { host: `attacker.example:${bridge.port}` }), 403)
   assert.equal(await get(bridge.port, '/api/evolution', { host: `127.0.0.1:${bridge.port}` }), 200)
 })
+
+test('blocks paid /tts and /stt endpoints by default under FREE_ONLY_MODE', async () => {
+  const post = (path) => new Promise((resolve, reject) => {
+    const req = request({
+      host: '127.0.0.1',
+      port: bridge.port,
+      path,
+      method: 'POST',
+      headers: { host: `127.0.0.1:${bridge.port}`, 'content-type': 'application/json' },
+      timeout: 3000,
+    }, (res) => {
+      res.resume()
+      resolve(res.statusCode)
+    })
+    req.on('error', reject)
+    req.end('{}')
+  })
+  assert.equal(await post('/tts'), 403)
+  assert.equal(await post('/stt'), 403)
+})

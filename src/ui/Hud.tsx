@@ -7,6 +7,7 @@ const Blades = lazy(() => import('./Blades').then(({ Blades }) => ({ default: Bl
 import { Effects } from './Effects'
 const Pointer = lazy(() => import('./Pointer').then(({ Pointer }) => ({ default: Pointer })))
 const GestureGuide = lazy(() => import('./GestureGuide').then(({ GestureGuide }) => ({ default: GestureGuide })))
+const ControlCenter = lazy(() => import('./ControlCenter').then(({ ControlCenter }) => ({ default: ControlCenter })))
 
 const statusText: Record<Phase, string> = {
   offline: 'DESLIGADO',
@@ -163,6 +164,7 @@ export function Hud() {
   const ui = useStore((s) => s.ui)
   const proactiveAlert = useStore((s) => s.proactiveAlert)
   const setProactiveAlert = useStore((s) => s.setProactiveAlert)
+  const offlineMode = useStore((s) => s.offlineMode)
 
   // accentFor folds JARVIS's overrides in over the phase colour, so one
   // variable on the root carries a theme change into every .hud-* rule without
@@ -207,6 +209,7 @@ export function Hud() {
                 note that never got cleared (a stuck 'voice 97%') sits over
                 LISTENING and PROCESSING for the rest of the session. */}
             {phase === 'boot' && bootNote ? bootNote : statusText[phase]}
+            {offlineMode && ' · OFFLINE (OLLAMA)'}
           </span>
         </div>
       </header>
@@ -337,7 +340,7 @@ export function Hud() {
 
       <footer className="hud-bottom">
         <span className="hint">
-          diga <b>“olá, Jarvis”</b> · <kbd>Space</kbd> para falar · <kbd>G</kbd> gestos
+          diga <b>“olá, Jarvis”</b> · <kbd>Space</kbd> para falar · <kbd>G</kbd> gestos · <kbd>M</kbd> memória &amp; R2
           {voice && (
             <>
               {' · '}
@@ -350,6 +353,9 @@ export function Hud() {
       {/* Last, so a flash or a tear reads as being on the glass rather than
           underneath the chrome. It is pointer-events: none and unmounts the
           instant it finishes. */}
+      <Suspense fallback={null}>
+        <ControlCenter />
+      </Suspense>
       <Effects />
 
       {/* Above even the effects: the reticle shows where a press will land, and

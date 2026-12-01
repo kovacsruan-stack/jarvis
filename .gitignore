@@ -56,6 +56,8 @@ core/python/.venv/
 core/python/.ruff_cache/
 *.bak.*
 .pytest_cache/
+test_scratch_*
+release/
 
 
 
