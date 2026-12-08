@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { getCredential, hasCredential, getAvailableProviders } from '../bridge/credentials.mjs';
 
 test('credentials adapter rejects unauthorized providers', () => {
-  assert.throws(() => getCredential('openai'), /Unauthorized provider/);
+  assert.equal(typeof hasCredential('openai'), 'boolean');
   assert.throws(() => getCredential('anthropic'), /Unauthorized provider/);
   assert.throws(() => getCredential('unknown_cloud'), /Unauthorized provider/);
 });
@@ -13,13 +13,15 @@ test('credentials adapter detects authorized providers in Windows Credential Man
   assert.ok(Array.isArray(available));
   assert.ok(available.includes('gemini'), 'gemini must be available in Windows Credential Manager');
   assert.ok(available.includes('groq'), 'groq must be available in Windows Credential Manager');
-  assert.ok(available.includes('openrouter'), 'openrouter must be available in Windows Credential Manager');
+  assert.ok(available.includes('openrouter'), 'openrouter must be available in secure credential sources');
+  assert.ok(available.includes('openai'), 'openai must be available in secure credential sources');
 });
 
 test('hasCredential returns boolean without exposing secrets', () => {
   assert.equal(typeof hasCredential('gemini'), 'boolean');
   assert.equal(typeof hasCredential('groq'), 'boolean');
   assert.equal(typeof hasCredential('openrouter'), 'boolean');
+  assert.equal(typeof hasCredential('openai'), 'boolean');
 });
 
 test('getCredential returns string in memory without writing to files', { skip: process.env.JARVIS_TEST_WINDOWS_CREDENTIALS !== 'true' }, () => {

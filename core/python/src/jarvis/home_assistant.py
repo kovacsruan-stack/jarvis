@@ -13,8 +13,11 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 LOGGER = logging.getLogger(__name__)
 MAX_RESPONSE_BYTES = 1_000_000
 ALLOWED_ENTITY_DOMAINS = frozenset({
-    "light", "switch", "sensor", "binary_sensor", "climate",
-    "cover", "scene", "media_player", "automation",
+    "light", "switch", "sensor", "binary_sensor", "climate", "fan",
+    "cover", "lock", "alarm_control_panel", "media_player", "camera",
+    "scene", "automation", "vacuum", "button", "number", "select",
+    "water_heater", "humidifier", "remote", "update", "device_tracker",
+    "person", "weather", "sun", "zone",
 })
 
 

@@ -1,5 +1,18 @@
 import { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, shell, session } from 'electron';
 import path from 'node:path';
+import { appendFileSync, mkdirSync } from 'node:fs';
+
+const diagnosticDirectory = path.join(app.getPath('userData'), 'logs');
+mkdirSync(diagnosticDirectory, { recursive: true });
+const diagnosticFile = path.join(diagnosticDirectory, 'voice-pipeline.log');
+
+function writeVoiceDiagnostic(stage, details = {}) {
+  try {
+    appendFileSync(diagnosticFile, JSON.stringify({ at: new Date().toISOString(), stage, ...details }) + '\n', 'utf8');
+  } catch (error) {
+    console.error('[jarvis-diagnostics] write failed:', error.message);
+  }
+}
 import { fileURLToPath } from 'node:url';
 import {
   ProcessSupervisor,
@@ -23,6 +36,10 @@ const bundledPythonExecutable = process.env.JARVIS_PYTHON_EXECUTABLE || (
 let mainWindow = null;
 let tray = null;
 let lastVoiceStatus = null;
+let voiceWorkerReady = false;
+let pendingVoiceMode = null;
+const pendingVoiceCommands = [];
+let activeBridgePort = bridgePort;
 let quitting = false;
 
 const supervisor = new ProcessSupervisor({ projectRoot });
@@ -46,25 +63,63 @@ async function findJarvisVite() {
   return null;
 }
 
+async function isHealthyJarvisBridge(port) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health`, {
+      signal: AbortSignal.timeout(1200),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data && data.ok === true);
+  } catch {
+    return false;
+  }
+}
+
+async function findAvailableBridgePort(startPort = 8788) {
+  for (let candidate = startPort; candidate <= 8799; candidate += 1) {
+    if (candidate === 8791) continue;
+    const busy = (await portOpen('127.0.0.1', candidate)) || (await portOpen('localhost', candidate));
+    if (!busy) return candidate;
+  }
+  return bridgePort;
+}
+
 async function ensureBridge(frontendPort) {
+  let targetPort = bridgePort;
   // Se a porta já estiver em uso, verificar se é processo órfão não supervisionado
-  const isPortUsed = (await portOpen('127.0.0.1', bridgePort)) || (await portOpen('localhost', bridgePort));
+  const isPortUsed = (await portOpen('127.0.0.1', targetPort)) || (await portOpen('localhost', targetPort));
   if (isPortUsed && !supervisor.isAlive('bridge')) {
-    const orphanPid = findProcessHoldingPort(bridgePort);
+    const orphanPid = findProcessHoldingPort(targetPort);
     if (orphanPid) {
-      console.warn(`[jarvis-desktop] Porta ${bridgePort} retida por processo órfão (PID ${orphanPid}). Encerrando para reiniciar sob supervisão.`);
+      console.warn(`[jarvis-desktop] Porta ${targetPort} retida por processo órfão (PID ${orphanPid}). Encerrando para reiniciar sob supervisão.`);
       killProcessTree(orphanPid);
-      await waitForPort('127.0.0.1', bridgePort, false, 3000);
+      await waitForPort('127.0.0.1', targetPort, false, 3000);
+    }
+
+    const stillUsed = await portOpen('127.0.0.1', targetPort);
+    if (stillUsed) {
+      if (await isHealthyJarvisBridge(targetPort)) {
+        activeBridgePort = targetPort;
+        console.info(`[jarvis-desktop] Bridge JARVIS ativa detectada em 127.0.0.1:${targetPort}; reutilizando instância sem erro de porta.`);
+        return activeBridgePort;
+      }
+      targetPort = await findAvailableBridgePort(8788);
+      console.warn(`[jarvis-desktop] Porta ${bridgePort} ocupada; iniciando Bridge supervisionada em 127.0.0.1:${targetPort}.`);
     }
   }
+
+  activeBridgePort = targetPort;
 
   if (!supervisor.isAlive('bridge')) {
     const bridgePath = path.join(projectRoot, 'bridge', 'server.mjs');
     supervisor.spawn('bridge', nodeExecutable, [bridgePath], {
       purpose: 'Cérebro multiprovedor gratuito (Bridge WebSocket e Ferramentas)',
-      port: bridgePort,
+      port: targetPort,
       env: {
         ...process.env,
+        JARVIS_BRIDGE_PORT: String(targetPort),
+        JARVIS_ALLOW_APP_LAUNCH: process.env.JARVIS_ALLOW_APP_LAUNCH ?? '1',
         JARVIS_ALLOWED_ORIGINS: [
           'http://localhost:' + frontendPort,
           'http://127.0.0.1:' + frontendPort,
@@ -72,11 +127,12 @@ async function ensureBridge(frontendPort) {
       },
     });
 
-    const ready = await waitForPort('127.0.0.1', bridgePort, true, 25000);
+    const ready = await waitForPort('127.0.0.1', targetPort, true, 25000);
     if (!ready) {
-      throw new Error(`O serviço Bridge do JARVIS não iniciou na porta ${bridgePort}.`);
+      throw new Error(`O serviço Bridge do JARVIS não iniciou na porta ${targetPort}.`);
     }
   }
+  return activeBridgePort;
 }
 
 async function ensureFrontend() {
@@ -177,9 +233,34 @@ const isClosePanelCommand = (value) =>
     String(value || '').trim(),
   );
 
-function sendVoice(payload) {
+function flushPendingVoiceCommands() {
   const voice = supervisor.get('voice')?.process;
-  if (!voice || voice.killed || !voice.stdin?.writable) return;
+  if (!voiceWorkerReady || !voice || voice.killed || !voice.stdin?.writable) return;
+  try {
+    if (pendingVoiceMode !== null) {
+      voice.stdin.write(JSON.stringify({ action: 'set_mode', mode: pendingVoiceMode }) + '\n');
+      pendingVoiceMode = null;
+    }
+    while (pendingVoiceCommands.length > 0) {
+      const nextCmd = pendingVoiceCommands.shift();
+      voice.stdin.write(JSON.stringify(nextCmd) + '\n');
+    }
+  } catch (error) {
+    console.warn('[jarvis-desktop] Falha ao descarregar fila inicial do voice worker:', error.message);
+  }
+}
+
+function sendVoice(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  const voice = supervisor.get('voice')?.process;
+  if (!voiceWorkerReady || !voice || voice.killed || !voice.stdin?.writable) {
+    if (payload.action === 'set_mode') {
+      pendingVoiceMode = payload.mode;
+    } else if (pendingVoiceCommands.length < 8) {
+      pendingVoiceCommands.push(payload);
+    }
+    return;
+  }
   try {
     voice.stdin.write(JSON.stringify(payload) + '\n');
   } catch (error) {
@@ -189,7 +270,18 @@ function sendVoice(payload) {
 
 function handleVoiceEvent(ev) {
   if (!ev || !ev.event) return;
+  if (ev.event === 'ready') {
+    voiceWorkerReady = true;
+    flushPendingVoiceCommands();
+  }
   if (['ready', 'error', 'device_changed', 'diagnostics', 'status'].includes(ev.event)) { lastVoiceStatus = ev; }
+  writeVoiceDiagnostic('voice_event_received', {
+    event: ev.event,
+    correlationId: ev.corr_id || null,
+    textLength: typeof ev.text === 'string' ? ev.text.length : 0,
+    reason: ev.reason || null,
+    error: ev.event === 'error' ? String(ev.message || '').slice(0, 300) : undefined,
+  });
 
   const corrId = ev.corr_id ? `[${ev.corr_id}] ` : '';
   console.log(`[ELECTRON] ${corrId}voice_event_received: event=${ev.event}`);
@@ -254,6 +346,10 @@ function handleVoiceEvent(ev) {
         message: 'Painel fechado. Responderei pelo holograma.',
       });
     } else {
+      writeVoiceDiagnostic('voice_transcription_forwarded', {
+        correlationId: ev.corr_id || null,
+        textLength: text.length,
+      });
       if (!isPanelVisible) {
         sendHologram({
           action: 'state',
@@ -266,6 +362,7 @@ function handleVoiceEvent(ev) {
 }
 
 function startVoiceWorker() {
+  voiceWorkerReady = false;
   const python = process.env.JARVIS_VOICE_PYTHON
     || process.env.JARVIS_HOLOGRAM_PYTHON
     || bundledPythonExecutable;
@@ -300,6 +397,39 @@ function startVoiceWorker() {
       }
     },
   });
+}
+
+async function startPiperTtsWorker() {
+  const python = process.env.JARVIS_PIPER_PYTHON || bundledPythonExecutable;
+  const worker = path.join(projectRoot, 'desktop', 'piper_tts_server.py');
+  const port = 8791;
+
+  if (supervisor.isAlive('piper-tts')) return;
+  if (await portOpen('127.0.0.1', port)) {
+    console.warn('[jarvis-desktop] Porta local do Piper TTS já está ocupada; serviço não será substituído.');
+    return;
+  }
+
+  supervisor.spawn('piper-tts', python, ['-u', worker], {
+    purpose: 'Síntese de voz local em português brasileiro (Piper)',
+    port,
+    stdio: ['ignore', 'ignore', 'inherit'],
+    env: {
+      ...process.env,
+      PYTHONUTF8: '1',
+      JARVIS_PIPER_HOST: '127.0.0.1',
+      JARVIS_PIPER_PORT: String(port),
+    },
+    onError: (error) => {
+      console.warn('[jarvis-desktop] Piper TTS indisponível:', error.message);
+    },
+    onExit: (code) => {
+      console.warn('[jarvis-desktop] Piper TTS encerrou com código:', code);
+    },
+  });
+
+  const ready = await waitForPort('127.0.0.1', port, true, 5_000);
+  if (!ready) console.warn('[jarvis-desktop] Piper TTS não iniciou; o JARVIS continuará com o mecanismo de voz alternativo.');
 }
 
 function notifyPanelVisibility() {
@@ -361,12 +491,29 @@ function createMainWindow(url) {
     autoHideMenuBar: true,
     backgroundColor: '#01060c',
     webPreferences: {
-      preload: path.join(projectRoot, 'desktop', 'preload.mjs'),
+      preload: path.join(projectRoot, 'desktop', 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: false,
     },
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, target) => {
+    try {
+      const destination = new URL(target);
+      if (isPackaged) {
+        const expectedFile = path.join(projectRoot, 'dist', 'index.html');
+        const destinationFile = destination.protocol === 'file:' ? fileURLToPath(destination) : '';
+        if (destinationFile && path.resolve(destinationFile).toLowerCase() === path.resolve(expectedFile).toLowerCase()) return;
+      } else {
+        const expectedOrigin = new URL(url).origin;
+        if ((destination.protocol === 'http:' || destination.protocol === 'https:') && destination.origin === expectedOrigin) return;
+      }
+    } catch {
+      // Navegação inválida deve ser bloqueada.
+    }
+    event.preventDefault();
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
@@ -393,6 +540,43 @@ function createMainWindow(url) {
   mainWindow.on('show', notifyPanelVisibility);
   mainWindow.on('hide', notifyPanelVisibility);
   mainWindow.webContents.on('did-finish-load', notifyPanelVisibility);
+  mainWindow.webContents.on('console-message', (...args) => {
+    const details = args[1] && typeof args[1] === 'object' ? args[1] : null;
+    const message = String(details?.message ?? args[2] ?? '');
+    if (/^\[(?:RENDERER|BRAIN|TTS|jarvis)\]/.test(message)) {
+      writeVoiceDiagnostic('renderer_console', {
+        level: details?.level ?? args[1] ?? null,
+        message: message.slice(0, 500),
+      });
+    }
+  });
+
+  // O holograma e a interface padrao; o painel so abre por comando explicito.
+  // A janela principal termina de carregar oculta, sem interromper o worker do holograma.
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      hidePanel();
+    }
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    writeVoiceDiagnostic('renderer_page_loaded', {
+      webContentsId: mainWindow?.webContents?.id ?? null,
+      url: mainWindow?.webContents?.getURL?.() ?? '',
+    });
+    notifyPanelVisibility();
+  });
+  mainWindow.webContents.on('preload-error', (_event, preloadPath, error) => {
+    writeVoiceDiagnostic('preload_error', {
+      preloadPath: String(preloadPath || ''),
+      error: String(error?.message || error || '').slice(0, 500),
+    });
+  });  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+    console.error('[jarvis-desktop] Falha ao carregar a interface:', errorCode, errorDescription);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+    }
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -404,13 +588,28 @@ function createMainWindow(url) {
   }
 }
 
+function isTrustedIpcEvent(event) {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return false;
+  if (event?.sender !== mainWindow.webContents) return false;
+  return Boolean(event.senderFrame && event.senderFrame === event.sender.mainFrame);
+}
+
 function registerIpc() {
-  ipcMain.handle('jarvis:panel:visibility', () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()));
-  ipcMain.on('jarvis:panel:show', showPanel);
-  ipcMain.on('jarvis:panel:hide', hidePanel);
-  ipcMain.on('jarvis:hologram:hide', () => sendHologram({ action: 'hide' }));
-  ipcMain.on('jarvis:hologram:state', (_event, payload) => {
-    if (!payload || typeof payload !== 'object') return;
+  ipcMain.handle('jarvis:panel:visibility', (event) => {
+    if (!isTrustedIpcEvent(event)) return false;
+    return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
+  });
+  ipcMain.on('jarvis:panel:show', (event) => {
+    if (isTrustedIpcEvent(event)) showPanel();
+  });
+  ipcMain.on('jarvis:panel:hide', (event) => {
+    if (isTrustedIpcEvent(event)) hidePanel();
+  });
+  ipcMain.on('jarvis:hologram:hide', (event) => {
+    if (isTrustedIpcEvent(event)) sendHologram({ action: 'hide' });
+  });
+  ipcMain.on('jarvis:hologram:state', (event, payload) => {
+    if (!isTrustedIpcEvent(event) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
     const allowed = new Set(['standby', 'listening', 'processing', 'executing', 'speaking', 'success', 'error']);
     const state = String(payload.state || '');
     if (!allowed.has(state)) return;
@@ -421,18 +620,32 @@ function registerIpc() {
     });
   });
 
-  ipcMain.on('jarvis:voice:send', (_event, payload) => {
-    if (payload && typeof payload === 'object') {
-      sendVoice(payload);
-    }
+  ipcMain.on('jarvis:voice:send', (event, payload) => {
+    if (!isTrustedIpcEvent(event) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    sendVoice(payload);
   });
 
-  ipcMain.handle('jarvis:voice:status', () => ({
-    active: supervisor.isAlive('voice'),
-    lastEvent: lastVoiceStatus,
-  }));
+  ipcMain.on('jarvis:voice:renderer-stage', (event, payload = {}) => {
+    if (!isTrustedIpcEvent(event) || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    writeVoiceDiagnostic('renderer_stage', {
+      stage: String(payload.stage || '').slice(0, 80),
+      event: String(payload.event || '').slice(0, 80),
+      correlationId: String(payload.correlationId || '').slice(0, 80),
+      textLength: Number(payload.textLength || 0),
+    });
+  });
+  ipcMain.handle('jarvis:voice:status', (event) => {
+    if (!isTrustedIpcEvent(event)) return { active: false, lastEvent: null };
+    return {
+      active: supervisor.isAlive('voice'),
+      lastEvent: lastVoiceStatus,
+    };
+  });
 
-  ipcMain.handle('jarvis:processes:status', () => supervisor.list());
+  ipcMain.handle('jarvis:processes:status', (event) => {
+    if (!isTrustedIpcEvent(event)) return [];
+    return supervisor.list();
+  });
 }
 
 app.on('before-quit', async (event) => {
@@ -471,7 +684,12 @@ if (!gotLock) {
 
       startHologramWorker();
       startVoiceWorker();
-      createMainWindow(frontend?.url ?? 'http://localhost:' + defaultPort);
+      await startPiperTtsWorker();
+      const baseFrontendUrl = frontend?.url ?? 'http://localhost:' + defaultPort;
+      const windowUrl = activeBridgePort !== bridgePort
+        ? `${baseFrontendUrl}${baseFrontendUrl.includes('?') ? '&' : '?'}bridgePort=${activeBridgePort}`
+        : baseFrontendUrl;
+      createMainWindow(windowUrl);
       createTray();
     } catch (error) {
       console.error('[jarvis-desktop] Falha na inicialização:', error);

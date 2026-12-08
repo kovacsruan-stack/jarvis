@@ -24,6 +24,7 @@
     "bridge:writes": "node bridge/server.mjs --writes",
     "setup": "node scripts/setup.mjs",
     "desktop": "electron .",
+    "doctor": "node scripts/jarvis-doctor.mjs",
     "dist": "npm run build && npx --yes electron-builder --win",
     "test:promptfoo": "node scripts/run-promptfoo-eval.mjs",
     "test:brain:live": "node scripts/run-live-brain-diagnostic.mjs"

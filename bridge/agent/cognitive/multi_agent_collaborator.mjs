@@ -110,6 +110,8 @@ Responda somente aos aspectos do seu domínio, com recomendações concisas e ve
           ...(output
             ? { output }
             : { error: 'empty_specialist_response' }),
+          ...(result && typeof result === 'object' && result.provider ? { provider: String(result.provider).slice(0, 40) } : {}),
+          ...(result && typeof result === 'object' && result.model ? { model: String(result.model).slice(0, 100) } : {}),
         })
       } catch (error) {
         contributions.push({

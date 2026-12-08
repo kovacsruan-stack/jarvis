@@ -1,0 +1,23 @@
+/** Taxonomia adicional JARVIS 4.0: módulos 21–40. */
+export const ADDITIONAL_CAPABILITY_MODULES = Object.freeze([
+  Object.freeze({"id":21,"key":"alexa_avs_device_sdk","name":"Alexa AVS Device SDK","range":[401,430],"priority":"P0"}),
+  Object.freeze({"id":22,"key":"alexa_skills_kit","name":"Alexa Skills Kit e ASK CLI","range":[431,460],"priority":"P0"}),
+  Object.freeze({"id":23,"key":"alexa_smart_home","name":"Alexa Smart Home APIs","range":[461,490],"priority":"P0"}),
+  Object.freeze({"id":24,"key":"alexa_auto_sdk","name":"Alexa Auto SDK","range":[491,520],"priority":"P0"}),
+  Object.freeze({"id":25,"key":"voice_audio","name":"Voz, áudio e conversação","range":[521,550],"priority":"P1"}),
+  Object.freeze({"id":26,"key":"wake_word","name":"Wake word e reconhecimento de fala","range":[551,580],"priority":"P1"}),
+  Object.freeze({"id":27,"key":"smart_home","name":"Automação residencial e IoT","range":[581,610],"priority":"P1"}),
+  Object.freeze({"id":28,"key":"windows_automation","name":"Automação e controle do Windows","range":[611,640],"priority":"P1"}),
+  Object.freeze({"id":29,"key":"files_knowledge","name":"Arquivos, documentos e conhecimento","range":[641,670],"priority":"P1"}),
+  Object.freeze({"id":30,"key":"web_research","name":"Pesquisa web e navegação","range":[671,700],"priority":"P1"}),
+  Object.freeze({"id":31,"key":"software_engineering","name":"Engenharia de software","range":[701,730],"priority":"P2"}),
+  Object.freeze({"id":32,"key":"devops_observability","name":"DevOps e observabilidade","range":[731,760],"priority":"P2"}),
+  Object.freeze({"id":33,"key":"hardware_resources","name":"Hardware, CPU, GPU e memória","range":[761,790],"priority":"P2"}),
+  Object.freeze({"id":34,"key":"data_analytics","name":"Dados, métricas e análise","range":[791,820],"priority":"P2"}),
+  Object.freeze({"id":35,"key":"productivity_projects","name":"Produtividade e gestão de projetos","range":[821,850],"priority":"P2"}),
+  Object.freeze({"id":36,"key":"communications","name":"Comunicação e colaboração","range":[851,880],"priority":"P2"}),
+  Object.freeze({"id":37,"key":"multimodal_vision","name":"Visão computacional e multimodalidade","range":[881,910],"priority":"P2"}),
+  Object.freeze({"id":38,"key":"specialist_agents","name":"Agentes especializados e workflows","range":[911,940],"priority":"P2"}),
+  Object.freeze({"id":39,"key":"digital_security","name":"Segurança digital e privacidade","range":[941,970],"priority":"P2"}),
+  Object.freeze({"id":40,"key":"personal_routine","name":"Rotina pessoal, casa e bem-estar","range":[971,1000],"priority":"P2"}),
+])

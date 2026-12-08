@@ -166,7 +166,7 @@ test('AgentRunner resume o histórico longo e preserva as mensagens mais recente
   assert.equal(completion.cognitive.contextCompression.summarizedTurnsCount, 3)
 })
 
-test('AgentRunner usa fallback gratuito e exclui Ollama quando a VRAM não pode ser liberada', async () => {
+test('AgentRunner bloqueia fallback externo quando a VRAM não pode ser liberada', async () => {
   let providerRequest = null
   const runner = new AgentRunner({
     router: {
@@ -205,10 +205,8 @@ test('AgentRunner usa fallback gratuito e exclui Ollama quando a VRAM não pode 
     send: () => {},
   })
 
-  assert.equal(answer, 'Resposta segura pelo provedor gratuito alternativo.')
-  assert.equal(providerRequest.preferredProvider, 'openrouter')
-  assert.equal(providerRequest.model, 'openrouter/free')
-  assert.deepEqual(providerRequest.excludeProviders, ['ollama'])
+  assert.match(answer, /modelo local não está disponível com segurança/i)
+  assert.equal(providerRequest, null, 'O roteador não deve ser chamado quando o modelo local está indisponível.')
 })
 
 test('AgentRunner executa colaboração multiagente sequencial em tarefas complexas sem expor ferramentas', async () => {

@@ -18,8 +18,10 @@
 import { WebSocketServer } from 'ws'
 import { randomUUID } from 'node:crypto'
 import { createAgentRunner, getOrCreateProviderRouter, getOrCreateRuntimeServices } from './agent/index.mjs'
+import { SessionCompressor } from './agent/session_compressor.mjs'
 import { createLogger, createCorrelationId } from './logger.mjs'
 import { handleJarvisApiRoute } from './http_routes.mjs'
+import { handleJarvisWhatsAppApiRoute } from './whatsapp_api.mjs'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
@@ -184,7 +186,7 @@ const DISABLED = new Set(
  * The orchestrator model. Override with JARVIS_MODEL to trade quality for pace
  * — claude-sonnet-5 is noticeably snappier on camera if Opus feels slow.
  */
-const MODEL = 'gemini-3.1-flash-lite'
+const MODEL = process.env.JARVIS_MODEL ?? 'qwen3:1.7b'
 const USE_FREE_BRAIN = true
 
 /**
@@ -660,6 +662,76 @@ const handleRequest = async (req, res) => {
     }
   }
 
+  if (req.method === 'POST' && req.url === '/tts/local') {
+    let body = '';
+    for await (const chunk of req) {
+      body += chunk;
+      if (Buffer.byteLength(body, 'utf8') > 16 * 1024) {
+        res.writeHead(413, cors);
+        return res.end('body too large');
+      }
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(body || '{}');
+    } catch {
+      res.writeHead(400, cors);
+      return res.end('bad json');
+    }
+
+    const text = typeof payload?.text === 'string' ? payload.text.trim() : '';
+    const voice = payload?.voice === 'dii' ? 'dii' : 'faber';
+    if (!text || text.length > 1200) {
+      res.writeHead(400, cors);
+      return res.end('text must contain 1..1200 characters');
+    }
+
+    try {
+      const healthResponse = await fetch('http://127.0.0.1:8791/health', {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!healthResponse.ok) {
+        res.writeHead(503, cors);
+        return res.end('local Piper TTS unavailable');
+      }
+      const health = await healthResponse.json();
+      if (health?.engine !== 'piper' || health?.localOnly !== true) {
+        res.writeHead(503, cors);
+        return res.end('local Piper TTS identity check failed');
+      }
+
+      const upstream = await fetch('http://127.0.0.1:8791/synthesize', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text, voice }),
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (!upstream.ok) {
+        const detail = await upstream.text();
+        res.writeHead(upstream.status, cors);
+        return res.end(detail.slice(0, 500));
+      }
+
+      const audio = Buffer.from(await upstream.arrayBuffer());
+      if (audio.length < 44 || audio.length > 20 * 1024 * 1024) {
+        res.writeHead(502, cors);
+        return res.end('invalid local TTS audio');
+      }
+      res.writeHead(200, {
+        ...cors,
+        'content-type': 'audio/wav',
+        'content-length': String(audio.length),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      });
+      return res.end(audio);
+    } catch {
+      res.writeHead(503, cors);
+      return res.end('local Piper TTS unavailable');
+    }
+  }
+
   if (req.method === 'POST' && req.url === '/tts') {
     if (!ALLOW_PAID_SPEECH) {
       res.writeHead(403, cors)
@@ -822,6 +894,12 @@ const handleRequest = async (req, res) => {
       return res.end(String(err?.message ?? err))
     }
   }
+
+  const whatsappApiHandled = await handleJarvisWhatsAppApiRoute(req, res, {
+    getOrCreateProviderRouter,
+    logger,
+  })
+  if (whatsappApiHandled !== false) return
 
   const apiHandled = await handleJarvisApiRoute(req, res, cors, {
     getOrCreateProviderRouter,
@@ -1184,6 +1262,36 @@ wss.on('connection', (socket) => {
         }
 
         conversationMessages.push({ role: 'user', content: text })
+
+        // Fast-path contextual Skills Engine (Alexa ASK-inspired slot elicitation & local skills)
+        try {
+          const skillResult = await runtimeServices.skillsEngine.dispatch({
+            utterance: text,
+            sessionId: jarvisSessionId,
+            context: { allowWrites: ALLOW_WRITES },
+          })
+          if (skillResult?.handled && skillResult.speech && !skillResult.delegateToAgent) {
+            runtimeServices.audioFocus.acquireChannel('DIALOG', 'jarvis_skills')
+            sendTurn({ type: 'text', delta: skillResult.speech })
+            sendTurn({ type: 'done', text: skillResult.speech, costUsd: 0 })
+            conversationMessages.push({ role: 'assistant', content: skillResult.speech })
+            await legacyCore.invoke('record_turn', {
+              session_id: jarvisSessionId,
+              role: 'assistant',
+              content: skillResult.speech,
+              workspace: 'personal',
+            }).catch(() => {})
+            return
+          }
+        } catch (skillErr) {
+          turnLog.warn('skills_engine_dispatch_fallback', { error: skillErr?.message })
+        }
+
+        const sessionCompressor = new SessionCompressor({ triggerMessageCount: 14, maxMessages: 24 })
+        const compressedSession = sessionCompressor.compress(conversationMessages)
+        if (compressedSession.stats.wasConsolidated || compressedSession.stats.truncatedCount > 0) {
+          conversationMessages.splice(0, conversationMessages.length, ...compressedSession.messages)
+        }
         const turnMessages = [...conversationMessages]
         if (retrievedMemoryContext) {
           turnMessages.splice(Math.max(0, turnMessages.length - 1), 0, {
@@ -1258,6 +1366,8 @@ wss.on('connection', (socket) => {
       }
 
       if (msg.type === 'interrupt') {
+        runtimeServices.audioFocus.interruptDialog()
+        runtimeServices.dialogState.setState('IDLE')
         if (activeAbortController) {
           activeAbortController.abort()
           activeAbortController = null

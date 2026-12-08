@@ -5,6 +5,13 @@ import { spawn } from 'node:child_process';
 import { z } from 'zod';
 
 export const ALLOWED_APPLICATIONS = Object.freeze({
+  chrome: Object.freeze({
+    id: 'chrome',
+    name: 'Google Chrome',
+    executable: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    args: [],
+    aliases: ['chrome', 'google chrome', 'navegador chrome'],
+  }),
   calculator: Object.freeze({
     id: 'calculator',
     name: 'Calculadora',
@@ -133,10 +140,10 @@ export async function launchApplication(appId, options = {}) {
 export const openAppToolDefinition = {
   name: 'open_application',
   description:
-    'Abre um aplicativo seguro pré-autorizado no Windows. Aplicativos suportados: "calculator" (Calculadora), "notepad" (Bloco de Notas), "paint" (Paint), "explorer" (Explorador de Arquivos). Requer permissão explícita.',
+    'Abre um aplicativo seguro pré-autorizado no Windows. Aplicativos suportados: "chrome" (Google Chrome), "calculator" (Calculadora), "notepad" (Bloco de Notas), "paint" (Paint), "explorer" (Explorador de Arquivos). Requer permissão explícita.',
   inputSchema: z.object({
     app: z
-      .enum(['calculator', 'notepad', 'paint', 'explorer'])
+      .enum(['chrome', 'calculator', 'notepad', 'paint', 'explorer'])
       .describe('Identificador do aplicativo permitido a ser aberto'),
   }),
   handler: async (args) => {

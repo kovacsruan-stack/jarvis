@@ -12,7 +12,7 @@ const ControlCenter = lazy(() => import('./ControlCenter').then(({ ControlCenter
 const statusText: Record<Phase, string> = {
   offline: 'DESLIGADO',
   boot: 'INICIALIZANDO',
-  dormant: 'EM ESPERA — DIGA "OLÁ, JARVIS"',
+  dormant: 'EM ESPERA — DIGA "ALEXA" OU "OLÁ, JARVIS"',
   waking: 'CONECTADO',
   listening: 'OUVINDO',
   thinking: 'PROCESSANDO',
@@ -340,13 +340,29 @@ export function Hud() {
 
       <footer className="hud-bottom">
         <span className="hint">
-          diga <b>“olá, Jarvis”</b> · <kbd>Space</kbd> para falar · <kbd>G</kbd> gestos · <kbd>M</kbd> memória &amp; R2
+          diga <b>“Alexa”</b> ou <b>“olá, Jarvis”</b> · <kbd>Space</kbd> para falar · <kbd>G</kbd> gestos · <kbd>M</kbd> memória &amp; R2
           {voice && (
             <>
               {' · '}
               <kbd>V</kbd> voz: {voice.replace(/\(.*?\)/g, '').trim()}
             </>
           )}
+          {' · '}
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('jarvis:toggle-listen'))}
+            style={{
+              background: 'transparent',
+              border: '1px solid currentColor',
+              color: 'inherit',
+              borderRadius: 4,
+              padding: '1px 8px',
+              cursor: 'pointer',
+              font: 'inherit',
+            }}
+          >
+            {phase === 'listening' ? '⏹ Ouvindo (clique p/ parar)' : '🎤 Falar'}
+          </button>
         </span>
       </footer>
 

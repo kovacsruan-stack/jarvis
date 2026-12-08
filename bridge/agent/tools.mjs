@@ -81,6 +81,17 @@ export class ToolRegistry {
     return list;
   }
 
+  getInventory() {
+    return {
+      writeModeEnabled: this.allowWrites,
+      tools: Array.from(this.tools.values(), ({ name, description, namespace }) => ({
+        name,
+        description,
+        namespace,
+      })).sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name)),
+    };
+  }
+
   /**
    * Executa uma ferramenta com validação de política e captura de erros
    */

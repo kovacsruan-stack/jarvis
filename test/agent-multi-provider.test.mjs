@@ -13,6 +13,7 @@ import { UsageTracker } from '../bridge/agent/usage_tracker.mjs';
 import { GeminiProvider } from '../bridge/agent/providers/gemini_provider.mjs';
 import { GroqProvider } from '../bridge/agent/providers/groq_provider.mjs';
 import { OpenRouterProvider } from '../bridge/agent/providers/openrouter_provider.mjs';
+import { OpenAIProvider } from '../bridge/agent/providers/openai_provider.mjs';
 import { OllamaProvider } from '../bridge/agent/providers/ollama_provider.mjs';
 import { ProviderRouter } from '../bridge/agent/provider_router.mjs';
 import { ToolRegistry } from '../bridge/agent/tools.mjs';
@@ -25,9 +26,10 @@ test('1. ModelRegistry e Política FREE_ONLY_MODE', async (t) => {
   });
 
   await t.test('Modelos gratuitos aprovados devem ser autorizados', () => {
-    assert.equal(isModelAuthorized('gemini', 'gemini-3.8-flash'), true);
+    assert.equal(isModelAuthorized('gemini', 'gemini-3.1-flash-lite'), true);
     assert.equal(isModelAuthorized('gemini', 'gemini-2.0-flash'), false);
     assert.equal(isModelAuthorized('gemini', 'gemini-1.5-flash'), false);
+    assert.equal(isModelAuthorized('groq', 'qwen/qwen3.8-27b'), true);
     assert.equal(isModelAuthorized('groq', 'llama-3.3-70b-versatile'), false);
     assert.equal(isModelAuthorized('groq', 'llama-3.1-8b-instant'), false);
     assert.equal(isModelAuthorized('openrouter', 'openrouter/free'), true);
@@ -210,7 +212,7 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
     // Mock do provedor 1 que falha com 429
     const failingGemini = {
       name: 'gemini',
-      defaultModel: 'gemini-3.8-flash',
+      defaultModel: 'gemini-3.1-flash-lite',
       isAvailable: () => true,
       chatStream: async function* () {
         const err = new Error('Resource has been exhausted (Rate Limit 429)');
@@ -238,7 +240,7 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
     });
 
     const chunks = [];
-    for await (const chunk of router.chatStream({ messages: [{ role: 'user', content: 'Olá' }] })) {
+    for await (const chunk of router.chatStream({ messages: [{ role: 'user', content: 'Olá' }], allowExternalProviders: true })) {
       chunks.push(chunk);
     }
 
@@ -283,6 +285,7 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
       preferredProvider: 'openrouter',
       model: 'openrouter/free',
       excludeProviders: ['ollama'],
+      allowExternalProviders: true,
     })) {
       chunks.push(chunk)
     }
@@ -299,7 +302,7 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
     // Provedor que trava sem emitir chunks
     const hangingGemini = {
       name: 'gemini',
-      defaultModel: 'gemini-3.8-flash',
+      defaultModel: 'gemini-3.1-flash-lite',
       isAvailable: () => true,
       chatStream: async function* ({ signal }) {
         await new Promise((_, reject) => {
@@ -328,7 +331,7 @@ test('5. ProviderRouter e Fallback Automático', async (t) => {
     });
 
     const chunks = [];
-    for await (const chunk of router.chatStream({ messages: [{ role: 'user', content: 'Status' }] })) {
+    for await (const chunk of router.chatStream({ messages: [{ role: 'user', content: 'Status' }], allowExternalProviders: true })) {
       chunks.push(chunk);
     }
 
@@ -377,8 +380,8 @@ test('6. ToolRegistry e Integração com Servidores MCP', async (t) => {
 test('7. AgentRunner e Turno com Streaming', async (t) => {
   await t.test('Executa ciclo de conversação emitindo eventos padronizados', async () => {
     const mockProvider = {
-      name: 'openrouter',
-      defaultModel: 'openrouter/free',
+      name: 'ollama',
+      defaultModel: 'qwen3:1.7b',
       isAvailable: () => true,
       chatStream: async function* () {
         yield { type: 'text_delta', content: 'Com certeza, senhor. ' };
@@ -388,7 +391,7 @@ test('7. AgentRunner e Turno com Streaming', async (t) => {
 
     const router = new ProviderRouter({
       providers: [mockProvider],
-      fallbackOrder: ['openrouter']
+      fallbackOrder: ['ollama']
     });
 
     const runner = new AgentRunner({
@@ -412,8 +415,8 @@ test('7. AgentRunner e Turno com Streaming', async (t) => {
     controller.abort();
 
     const mockProvider = {
-      name: 'openrouter',
-      defaultModel: 'openrouter/free',
+      name: 'ollama',
+      defaultModel: 'qwen3:1.7b',
       isAvailable: () => true,
       chatStream: async function* () {
         yield { type: 'text_delta', content: 'Não deve chegar aqui' };
@@ -422,7 +425,7 @@ test('7. AgentRunner e Turno com Streaming', async (t) => {
 
     const router = new ProviderRouter({
       providers: [mockProvider],
-      fallbackOrder: ['openrouter']
+      fallbackOrder: ['ollama']
     });
 
     const runner = new AgentRunner({
@@ -470,3 +473,27 @@ test('ProviderRouter encaminha opções CPU-only apenas como parâmetros do prov
   assert.equal(captured.numGpu, 0)
   assert.equal(captured.numThread, 4)
 })
+
+test('OpenAI provider requires explicit paid opt-in and streams through the configured model', async () => {
+  const previous = process.env.JARVIS_ENABLE_PAID_OPENAI;
+  const provider = new OpenAIProvider({ apiKey: 'sk-test-key', defaultModel: 'gpt-6-luna', fetchImpl: async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.model, 'gpt-6-luna');
+    assert.equal(options.headers.Authorization, 'Bearer sk-test-key');
+    return new Response('data: {"choices":[{"delta":{"content":"Resposta OpenAI"}}]}\n\ndata: [DONE]\n\n', { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  } });
+  try {
+    delete process.env.JARVIS_ENABLE_PAID_OPENAI;
+    assert.equal(provider.isAvailable(), false);
+    assert.throws(() => provider.assertModelAllowed('gpt-6-luna'), /OPENAI_PAID_OPT_IN_REQUIRED/);
+    process.env.JARVIS_ENABLE_PAID_OPENAI = 'true';
+    assert.equal(provider.isAvailable(), true);
+    assert.throws(() => provider.assertModelAllowed('another-model'), /OPENAI_MODEL_NOT_APPROVED/);
+    const chunks = [];
+    for await (const chunk of provider.chatStream({ messages: [{ role: 'user', content: 'Teste' }] })) chunks.push(chunk);
+    assert.deepEqual(chunks, [{ type: 'text_delta', content: 'Resposta OpenAI' }]);
+  } finally {
+    if (previous === undefined) delete process.env.JARVIS_ENABLE_PAID_OPENAI;
+    else process.env.JARVIS_ENABLE_PAID_OPENAI = previous;
+  }
+});

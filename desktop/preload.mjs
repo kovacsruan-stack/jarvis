@@ -38,6 +38,14 @@ contextBridge.exposeInMainWorld('jarvisDesktop', Object.freeze({
   getVoiceStatus() {
     return ipcRenderer.invoke('jarvis:voice:status');
   },
+  reportVoiceStage(stage, details = {}) {
+    ipcRenderer.send('jarvis:voice:renderer-stage', {
+      stage: String(stage).slice(0, 80),
+      event: String(details.event || '').slice(0, 80),
+      correlationId: String(details.correlationId || '').slice(0, 80),
+      textLength: Number(details.textLength || 0),
+    });
+  },
   onVoiceEvent(callback) {
     if (typeof callback !== 'function') return () => {};
     const listener = (_event, data) => callback(data);
@@ -49,3 +57,4 @@ contextBridge.exposeInMainWorld('jarvisDesktop', Object.freeze({
     };
   },
 }));
+ipcRenderer.send('jarvis:voice:renderer-stage', { stage: 'preload_api_exposed' });

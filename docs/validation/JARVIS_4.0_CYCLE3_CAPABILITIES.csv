@@ -1,0 +1,401 @@
+catalogNumber,id,moduleId,moduleName,name,category,permissionLevel,implementationStatus,validationStatus,executableNow,specialistAgent,responsibleModule,requiredTools,missingTools,dependencies,missingDependencies,associatedTests
+1,cap_001,1,,Roteamento inteligente de intenções,Cérebro central e inteligência,R0,TESTED,VERIFIED,false,Jarvis General,,get_intent_classification,get_intent_classification,provider_router,,test/agent-multi-provider.test.mjs
+2,cap_002,1,,Roteamento multiprovedor gratuito com fallback,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis General,,get_runtime_diagnostics,,provider_router,,test/agent-multi-provider.test.mjs
+3,cap_003,1,,Circuit breaker por provedor,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis System,,get_runtime_diagnostics,,provider_router,,test/agent-multi-provider.test.mjs
+4,cap_004,1,,Inferência local via Ollama,Cérebro central e inteligência,R0,TESTED,VERIFIED,false,Jarvis General,,get_local_ai_runtime,,ollama_local,ollama_local,test/ollama-provider-config.test.mjs;test/gemma4-integration.test.mjs
+5,cap_005,1,,Guardrail anti-alucinação de ações (ClaimGuard),Cérebro central e inteligência,R0,TESTED,VERIFIED,false,Jarvis Analyst,,,,agent_runner,,test/agent-multi-provider.test.mjs
+6,cap_006,1,,Raciocínio adaptativo por complexidade,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis Planner,,get_runtime_diagnostics,,cognitive_layer,,test/cognitive-layer.test.mjs
+7,cap_007,1,,Consciência contextual da conversa,Cérebro central e inteligência,R0,TESTED,VERIFIED,false,Jarvis General,,,,cognitive_layer,,test/cognitive-layer.test.mjs
+8,cap_008,1,,Verificação de contradições factuais,Cérebro central e inteligência,R0,TESTED,VERIFIED,false,Jarvis Analyst,,,,cognitive_layer,,test/cognitive-layer.test.mjs
+9,cap_009,1,,Compressão inteligente de histórico,Cérebro central e inteligência,R0,TESTED,VERIFIED,false,Jarvis Memory,,,,cognitive_layer,,test/cognitive-layer.test.mjs
+10,cap_010,1,,Calculadora aritmética determinística,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis Analyst,,basic_calculator,,,,test/basic-calculator.test.mjs
+11,cap_011,1,,Calculadora financeira determinística,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis Analyst,,financial_calculator,,,,test/agent-multi-provider.test.mjs
+12,cap_012,1,,Consulta de data e hora exata,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis General,,get_current_datetime,,,,test/assistant-tools.test.mjs
+13,cap_013,1,,Conversão determinística de unidades,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis Analyst,,convert_units,,,,test/assistant-tools.test.mjs
+14,cap_014,1,,Cálculo de diferença e deslocamento de datas,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis Analyst,,calculate_date_difference;calculate_date_offset,,,,test/assistant-tools.test.mjs
+15,cap_015,1,,Análise estatística de texto,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis General,,analyze_text,,,,test/assistant-tools.test.mjs
+16,cap_016,1,,Comparação determinística de textos,Cérebro central e inteligência,R0,TESTED,VERIFIED,true,Jarvis Developer,,compare_texts,,,,test/practical-tools.test.mjs
+17,cap_017,1,,Sugestões proativas contextuais,Cérebro central e inteligência,R0,TESTED,VERIFIED,false,Jarvis General,,,,cognitive_layer,,test/cognitive-layer.test.mjs
+18,cap_018,1,,Modo offline completo com fallback local,Cérebro central e inteligência,R0,TESTED,VERIFIED,false,Jarvis General,,get_local_ai_runtime,,ollama_local,ollama_local,test/bridge-network.test.mjs
+19,cap_019,1,,Raciocínio simbólico e provas formais avançadas,Cérebro central e inteligência,R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,sympy_or_cas,sympy_or_cas,
+20,cap_020,1,,Síntese estratégica multi-horizonte com simulação Monte Carlo,Cérebro central e inteligência,R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,numeric_sim_engine,numeric_sim_engine,
+21,cap_021,2,,Memória persistente SQLite com busca FTS5 BM25,Memória e aprendizagem,R0,TESTED,VERIFIED,false,Jarvis Memory,,search_memory;get_memory_context,search_memory;get_memory_context,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+22,cap_022,2,,Gravação de memória sob aprovação R2,Memória e aprendizagem,R2,TESTED,VERIFIED,false,Jarvis Memory,,save_memory,save_memory,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+23,cap_023,2,,Exclusão controlada de memória (R2),Memória e aprendizagem,R2,TESTED,VERIFIED,false,Jarvis Memory,,delete_memory,delete_memory,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+24,cap_024,2,,Listagem priorizada de memórias por workspace,Memória e aprendizagem,R0,TESTED,VERIFIED,false,Jarvis Memory,,list_memory,list_memory,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+25,cap_025,2,,Isolamento estrito de 5 workspaces,Memória e aprendizagem,R0,TESTED,VERIFIED,false,Jarvis Memory,,list_workspaces,list_workspaces,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+26,cap_026,2,,Histórico conversacional persistente,Memória e aprendizagem,R0,TESTED,VERIFIED,false,Jarvis Memory,,get_recent_history,get_recent_history,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+27,cap_027,2,,Backup íntegro do banco SQLite com PRAGMA,Memória e aprendizagem,R1,TESTED,VERIFIED,false,Jarvis Memory,,backup_memory_database,backup_memory_database,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+28,cap_028,2,,Estatísticas agregadas de memória,Memória e aprendizagem,R0,TESTED,VERIFIED,false,Jarvis Memory,,get_memory_stats,get_memory_stats,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+29,cap_029,2,,Playbook de lições aprendidas (Schema v8),Memória e aprendizagem,R2,TESTED,VERIFIED,false,Jarvis Memory,,find_learned_lessons;record_learned_lesson,find_learned_lessons;record_learned_lesson,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+30,cap_030,2,,Memória episódica de execuções,Memória e aprendizagem,R1,TESTED,VERIFIED,true,Jarvis Memory,,get_adaptive_learning_summary;record_execution_feedback,,learning_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+31,cap_031,2,,Memória semântica deduplicada com proveniência,Memória e aprendizagem,R1,TESTED,VERIFIED,true,Jarvis Memory,,get_adaptive_learning_summary,,learning_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+32,cap_032,2,,Memória operacional de preferências autorizadas,Memória e aprendizagem,R2,TESTED,VERIFIED,true,Jarvis Memory,,get_adaptive_learning_summary,,learning_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+33,cap_033,2,,Memória procedimental de estratégias verificadas,Memória e aprendizagem,R0,TESTED,VERIFIED,true,Jarvis Memory,,find_verified_procedures,,learning_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+34,cap_034,2,,Consolidação periódica da memória adaptativa,Memória e aprendizagem,R1,TESTED,VERIFIED,true,Jarvis Memory,,consolidate_adaptive_memory,,learning_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+35,cap_035,2,,Detecção de memórias desatualizadas,Memória e aprendizagem,R0,TESTED,VERIFIED,true,Jarvis Memory,,get_adaptive_learning_summary,,learning_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+36,cap_036,2,,Filtro anti-segredos em memória e lições,Memória e aprendizagem,R0,TESTED,VERIFIED,false,Jarvis Memory,,save_memory,save_memory,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+37,cap_037,2,,Painel visual de consulta e exclusão de memória no HUD,Memória e aprendizagem,R2,IMPLEMENTED,VERIFIED,false,Jarvis Memory,,list_memory;delete_memory,list_memory;delete_memory,bridge_http,,test/autonomy-learning-alexa-cycle2.test.mjs
+38,cap_038,2,,Busca semântica vetorial local via Mem0,Memória e aprendizagem,R0,BLOCKED,BLOCKED,false,Jarvis Memory,,,,mem0_local,mem0_local,test/integrations-foundation.test.mjs
+39,cap_039,2,,Grafo de conhecimento relacional entre entidades,Memória e aprendizagem,R0,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,graph_store,graph_store,
+40,cap_040,2,,Exportação criptografada de memória pessoal,Memória e aprendizagem,R2,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,crypto_vault,crypto_vault,
+41,cap_041,3,,Detecção local de wake word Alexa,Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,voice_worker,voice_worker,core/python/tests/test_alexa_wake_word.py
+42,cap_042,3,,Detecção local de wake word JARVIS e modo híbrido,Controle de voz e comunicação,R1,TESTED,VERIFIED,false,Jarvis System,,,,voice_worker,voice_worker,core/python/tests/test_alexa_wake_word.py
+43,cap_043,3,,Filtro anti-falsos positivos em PT-BR,Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,voice_worker,voice_worker,core/python/tests/test_alexa_wake_word.py
+44,cap_044,3,,Transcrição local Faster-Whisper,Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,voice_worker;faster_whisper_model,voice_worker;faster_whisper_model,test/voice-worker.test.mjs
+45,cap_045,3,,Detecção de atividade vocal (VAD) e pré-buffer,Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,voice_worker,voice_worker,test/voice-worker.test.mjs
+46,cap_046,3,,Detecção acústica de palmas (Clap Detector),Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,voice_worker,voice_worker,test/voice-worker.test.mjs
+47,cap_047,3,,Calibração acústica e listagem de microfones,Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,voice_worker,voice_worker,test/voice-worker.test.mjs
+48,cap_048,3,,Gerenciador de foco de áudio (AudioFocusManager),Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,audio_focus,,test/autonomy-learning-alexa-cycle2.test.mjs
+49,cap_049,3,,Interrupção de fala (Barge-In) e cancelamento por voz,Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,audio_focus,,test/autonomy-learning-alexa-cycle2.test.mjs
+50,cap_050,3,,Agregador de estado UX de diálogo,Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,dialog_state,,test/autonomy-learning-alexa-cycle2.test.mjs
+51,cap_051,3,,Conversação contextual multi-turno com elicitação de slots,Controle de voz e comunicação,R0,TESTED,VERIFIED,true,Jarvis General,,dispatch_skill_utterance,,skills_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+52,cap_052,3,,Detecção de mudança de intenção no meio do diálogo,Controle de voz e comunicação,R0,TESTED,VERIFIED,true,Jarvis General,,dispatch_skill_utterance,,skills_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+53,cap_053,3,,Síntese de voz nativa local (Web Speech / Kokoro),Controle de voz e comunicação,R0,IMPLEMENTED,UNVERIFIABLE,false,Jarvis General,,,,browser_audio,browser_audio,
+54,cap_054,3,,Histórico técnico de detecções sem gravação de áudio,Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,voice_worker,voice_worker,core/python/tests/test_alexa_wake_word.py
+55,cap_055,3,,Bloqueio padrão de TTS/STT pago (ElevenLabs),Controle de voz e comunicação,R0,TESTED,VERIFIED,false,Jarvis System,,,,bridge_http,,test/bridge-network.test.mjs
+56,cap_056,3,,Validação acústica ao vivo com microfone em ambiente ruidoso,Controle de voz e comunicação,R0,PARTIAL,UNVERIFIABLE,false,Jarvis System,,,,physical_microphone,physical_microphone,test/voice-worker.test.mjs
+57,cap_057,3,,Reconhecimento de locutor (Speaker Identification),Controle de voz e comunicação,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,speaker_embeddings,speaker_embeddings,
+58,cap_058,3,,Supressão neural de eco acústico (AEC),Controle de voz e comunicação,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,aec_dsp,aec_dsp,
+59,cap_059,3,,Sussurro adaptativo (Whisper Mode),Controle de voz e comunicação,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,voice_worker,voice_worker,
+60,cap_060,3,,Tradução simultânea por voz em tempo real,Controle de voz e comunicação,R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,translation_pipeline,translation_pipeline,
+61,cap_061,4,,Listagem de processos ativos do Windows por RAM,Controle completo do Windows,R0,TESTED,VERIFIED,true,Jarvis System,,list_windows_processes,,windows_os,,test/autonomy-learning-alexa-cycle2.test.mjs
+62,cap_062,4,,Abertura controlada de aplicativos da allowlist,Controle completo do Windows,R1,TESTED,VERIFIED,false,Jarvis System,,open_application;open_app,open_app,windows_os,,test/agent-multi-provider.test.mjs
+63,cap_063,4,,Encerramento controlado de aplicativos da allowlist,Controle completo do Windows,R2,TESTED,VERIFIED,true,Jarvis System,,close_allowed_app,,windows_os,,test/autonomy-learning-alexa-cycle2.test.mjs
+64,cap_064,4,,Lock exclusivo de controlador de janela (WindowControllerLock),Controle completo do Windows,R0,TESTED,VERIFIED,false,Jarvis System,,,,windows_os,,test/windows-automation.test.mjs
+65,cap_065,4,,Guarda de risco R0–R4 para automação Windows,Controle completo do Windows,R0,TESTED,VERIFIED,false,Jarvis System,,,,policy_layer,,test/windows-automation.test.mjs
+66,cap_066,4,,Inspeção de serviços do Windows,Controle completo do Windows,R0,TESTED,VERIFIED,true,Jarvis System,,inspect_windows_services,,windows_os,,test/autonomy-learning-alexa-cycle2.test.mjs
+67,cap_067,4,,Inspeção de janelas via worker pywinauto,Controle completo do Windows,R1,PARTIAL,BLOCKED,false,Jarvis System,,,,pywinauto_enabled,pywinauto_enabled,test/windows-automation.test.mjs
+68,cap_068,4,,Interação controlada com cliques de mouse,Controle completo do Windows,R2,BLOCKED,BLOCKED,false,Jarvis System,,,,pywinauto_enabled,pywinauto_enabled,test/policy.test.mjs
+69,cap_069,4,,Digitação controlada de teclado em janelas,Controle completo do Windows,R2,BLOCKED,BLOCKED,false,Jarvis System,,,,pywinauto_enabled,pywinauto_enabled,test/policy.test.mjs
+70,cap_070,4,,Navegação e alternância de foco entre janelas,Controle completo do Windows,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,pywinauto_enabled,pywinauto_enabled,
+71,cap_071,4,,Leitura de árvore de acessibilidade da tela,Controle completo do Windows,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,pywinauto_enabled,pywinauto_enabled,
+72,cap_072,4,,Controle de volume e mudo do sistema Windows,Controle completo do Windows,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_audio_api,windows_audio_api,
+73,cap_073,4,,Controle de brilho de tela,Controle completo do Windows,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,wmi_monitor,wmi_monitor,
+74,cap_074,4,,Gerenciamento de área de transferência segura,Controle completo do Windows,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+75,cap_075,4,,Bloqueio de sessão do Windows,Controle completo do Windows,R2,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+76,cap_076,4,,Gestão de planos de energia do Windows,Controle completo do Windows,R2,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+77,cap_077,4,,Monitoramento de bateria e adaptador AC,Controle completo do Windows,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+78,cap_078,4,,Captura de tela controlada do desktop,Controle completo do Windows,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,desktop_capture,desktop_capture,
+79,cap_079,4,,Gestão de janelas virtuais e layout split-screen,Controle completo do Windows,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,pywinauto_enabled,pywinauto_enabled,
+80,cap_080,4,,Automação administrativa destrutiva Windows (R4),Controle completo do Windows,R4,BLOCKED,VERIFIED,false,Jarvis System,,,,,,test/windows-automation.test.mjs
+81,cap_081,5,,Busca segura de arquivos em diretórios aprovados,Arquivos e armazenamento,R0,TESTED,VERIFIED,false,Jarvis System,,search_file,search_file,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+82,cap_082,5,,Busca textual delimitada em documentos,Arquivos e armazenamento,R0,TESTED,VERIFIED,true,Jarvis Developer,,search_document,,,,test/practical-tools.test.mjs
+83,cap_083,5,,Inspeção de saúde e espaço livre de armazenamento,Arquivos e armazenamento,R0,TESTED,VERIFIED,true,Jarvis System,,inspect_storage_health,,windows_os,,test/autonomy-learning-alexa-cycle2.test.mjs
+84,cap_084,5,,Leitura segura de intervalos de linhas de arquivo,Arquivos e armazenamento,R0,TESTED,VERIFIED,true,Jarvis Developer,,read_file_range,,,,test/self-coding-sandbox.test.mjs
+85,cap_085,5,,Organização controlada de diretórios (dry-run padrão),Arquivos e armazenamento,R2,TESTED,VERIFIED,true,Jarvis System,,organize_workspace_directory,,windows_os,,test/autonomy-learning-alexa-cycle2.test.mjs
+86,cap_086,5,,Exportação de relatórios em Markdown no workspace,Arquivos e armazenamento,R1,TESTED,VERIFIED,true,Jarvis Developer,,export_report,,,,test/practical-tools.test.mjs
+87,cap_087,5,,Snapshot e rollback local de alterações de arquivos,Arquivos e armazenamento,R1,TESTED,VERIFIED,true,Jarvis System,,get_execution_audit_log,,policy_layer,,test/autonomy-learning-alexa-cycle2.test.mjs
+88,cap_088,5,,Limpeza automática de sandboxes temporárias expiradas,Arquivos e armazenamento,R1,TESTED,VERIFIED,true,Jarvis System,,list_evolution_sandboxes,,sandbox_manager,,test/evolution-runtime-and-static-audit.test.mjs
+89,cap_089,5,,Detecção de arquivos duplicados por hash SHA-256,Arquivos e armazenamento,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,fs_scanner,fs_scanner,
+90,cap_090,5,,Análise de maiores consumidores de disco por pasta,Arquivos e armazenamento,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,fs_scanner,fs_scanner,
+91,cap_091,5,,Compactação e descompactação ZIP segura,Arquivos e armazenamento,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,archive_tool,archive_tool,
+92,cap_092,5,,Extração de texto de documentos PDF locais,Arquivos e armazenamento,R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,pdf_parser,pdf_parser,
+93,cap_093,5,,Leitura de planilhas CSV e XLSX locais,Arquivos e armazenamento,R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,sheet_parser,sheet_parser,
+94,cap_094,5,,Monitoramento em tempo real de pasta (File Watcher),Arquivos e armazenamento,R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,fs_watcher,fs_watcher,
+95,cap_095,5,,Renomeação em lote com pré-visualização e rollback,Arquivos e armazenamento,R2,PLANNED,NOT_TESTED,false,Jarvis System,,,,fs_batch,fs_batch,
+96,cap_096,5,,Verificação de integridade de checksums de downloads,Arquivos e armazenamento,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,crypto_hash,crypto_hash,
+97,cap_097,5,,Indexação local de documentos de conhecimento,Arquivos e armazenamento,R1,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,sqlite_core,sqlite_core,
+98,cap_098,5,,Sincronização incremental de backups locais,Arquivos e armazenamento,R2,PLANNED,NOT_TESTED,false,Jarvis System,,,,fs_sync,fs_sync,
+99,cap_099,5,,Auditoria de permissões de arquivos sensíveis,Arquivos e armazenamento,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+100,cap_100,5,,Exclusão permanente de arquivos do usuário (R4),Arquivos e armazenamento,R4,BLOCKED,VERIFIED,false,Jarvis System,,,,,,test/policy.test.mjs
+101,cap_101,6,,Probe de conectividade e status do Home Assistant,Home Assistant e automação residencial,R0,TESTED,VERIFIED,false,Jarvis Home,,home_assistant_status;ha_adapter_diagnostics,home_assistant_status,home_assistant_api,,test/home-assistant-cycle3.test.mjs
+102,cap_102,6,,Descoberta de entidades e domínios do Home Assistant,Home Assistant e automação residencial,R0,TESTED,VERIFIED,false,Jarvis Home,,list_home_assistant_entities;ha_discover_entities,list_home_assistant_entities,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+103,cap_103,6,,Consulta de estado e atributos de entidade HA,Home Assistant e automação residencial,R0,TESTED,VERIFIED,false,Jarvis Home,,get_home_assistant_entity_state;ha_get_entity_state,get_home_assistant_entity_state,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+104,cap_104,6,,Descoberta de serviços disponíveis no Home Assistant,Home Assistant e automação residencial,R0,TESTED,VERIFIED,true,Jarvis Home,,ha_list_services,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+105,cap_105,6,,Sincronização de entidades HA com LocalDeviceRegistry,Home Assistant e automação residencial,R1,TESTED,VERIFIED,true,Jarvis Home,,ha_sync_local_devices;discover_local_devices,,device_registry,,test/home-assistant-cycle3.test.mjs
+106,cap_106,6,,Diagnóstico de dispositivos HA indisponíveis/offline,Home Assistant e automação residencial,R0,TESTED,VERIFIED,true,Jarvis Home,,ha_diagnose_unavailable,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+107,cap_107,6,,Adaptador de domínio light (ligar/desligar/brilho/cor),Home Assistant e automação residencial,R2,TESTED,VERIFIED,false,Jarvis Home,,ha_execute_domain_action;control_home_assistant,control_home_assistant,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+108,cap_108,6,,Adaptador de domínio switch (interruptores),Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+109,cap_109,6,,Adaptador de domínio plug (tomadas inteligentes),Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+110,cap_110,6,,Adaptador de domínio fan (ventiladores),Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+111,cap_111,6,,Adaptador de domínio climate (ar-condicionado/termostato),Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+112,cap_112,6,,Adaptador de domínio sensor (leitura R0),Home Assistant e automação residencial,R0,TESTED,VERIFIED,true,Jarvis Home,,ha_get_entity_state,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+113,cap_113,6,,Adaptador de domínio binary_sensor (leitura R0),Home Assistant e automação residencial,R0,TESTED,VERIFIED,true,Jarvis Home,,ha_get_entity_state,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+114,cap_114,6,,Adaptador de domínio cover (persianas/portões),Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+115,cap_115,6,,Adaptador de domínio media_player,Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+116,cap_116,6,,Adaptador de domínio scene (ativação de cenas),Home Assistant e automação residencial,R2,TESTED,VERIFIED,false,Jarvis Home,,ha_execute_domain_action;control_home_assistant,control_home_assistant,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+117,cap_117,6,,Adaptador de domínio automation (ativar/disparar),Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+118,cap_118,6,,Adaptador de domínio script,Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+119,cap_119,6,,Adaptador de domínio vacuum (robô aspirador),Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+120,cap_120,6,,Adaptador de domínio notify (notificações HA),Home Assistant e automação residencial,R2,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+121,cap_121,7,,Cliente WebSocket em tempo real do Home Assistant,Home Assistant avançado,R0,TESTED,VERIFIED,true,Jarvis Home,,ha_adapter_diagnostics,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+122,cap_122,7,,Cache de descoberta HA com TTL e invalidação,Home Assistant avançado,R0,TESTED,VERIFIED,true,Jarvis Home,,ha_discover_entities,,home_assistant_api,,test/home-assistant-cycle3.test.mjs
+123,cap_123,7,,Registro extensível de protocolos IoT futuros,Home Assistant avançado,R0,TESTED,VERIFIED,true,Jarvis Home,,ha_adapter_diagnostics,,,,test/home-assistant-cycle3.test.mjs
+124,cap_124,7,,Integração Zigbee (ZHA / Zigbee2MQTT),Home Assistant avançado,R2,BLOCKED,BLOCKED,false,Jarvis Home,,,,zigbee_coordinator,zigbee_coordinator,test/home-assistant-cycle3.test.mjs
+125,cap_125,7,,Integração Z-Wave JS,Home Assistant avançado,R2,BLOCKED,BLOCKED,false,Jarvis Home,,,,zwave_hub,zwave_hub,test/home-assistant-cycle3.test.mjs
+126,cap_126,7,,Integração Matter / Thread,Home Assistant avançado,R2,BLOCKED,BLOCKED,false,Jarvis Home,,,,matter_server,matter_server,test/home-assistant-cycle3.test.mjs
+127,cap_127,7,,Integração MQTT local (Mosquitto),Home Assistant avançado,R2,BLOCKED,BLOCKED,false,Jarvis Home,,,,mqtt_broker,mqtt_broker,test/home-assistant-cycle3.test.mjs
+128,cap_128,7,,Integração ESPHome nativa,Home Assistant avançado,R2,BLOCKED,BLOCKED,false,Jarvis Home,,,,esphome_nodes,esphome_nodes,test/home-assistant-cycle3.test.mjs
+129,cap_129,7,,Integração Shelly local,Home Assistant avançado,R2,BLOCKED,BLOCKED,false,Jarvis Home,,,,shelly_devices,shelly_devices,test/home-assistant-cycle3.test.mjs
+130,cap_130,7,,Integração LocalTuya,Home Assistant avançado,R2,BLOCKED,BLOCKED,false,Jarvis Home,,,,tuya_local_keys,tuya_local_keys,test/home-assistant-cycle3.test.mjs
+131,cap_131,7,,Monitoramento de consumo energético residencial,Home Assistant avançado,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,energy_meter,energy_meter,
+132,cap_132,7,,Climatização adaptativa por presença e clima,Home Assistant avançado,R2,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token;presence_sensors,presence_sensors,
+133,cap_133,7,,Rotinas de iluminação circadiana,Home Assistant avançado,R2,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+134,cap_134,7,,Detecção de anomalias de consumo elétrico,Home Assistant avançado,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,energy_meter,energy_meter,
+135,cap_135,7,,Simulação de presença em viagens,Home Assistant avançado,R2,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+136,cap_136,7,,Automação por geofencing local,Home Assistant avançado,R2,PLANNED,NOT_TESTED,false,Jarvis Home,,,,location_tracker,location_tracker,
+137,cap_137,7,,Otimização de tarifa energética por horário,Home Assistant avançado,R2,PLANNED,NOT_TESTED,false,Jarvis Home,,,,energy_meter,energy_meter,
+138,cap_138,7,,Gestão de irrigação inteligente,Home Assistant avançado,R2,PLANNED,NOT_TESTED,false,Jarvis Home,,,,irrigation_valves,irrigation_valves,
+139,cap_139,7,,Diagnóstico de qualidade da malha Zigbee/Wi-Fi,Home Assistant avançado,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,zigbee_coordinator,zigbee_coordinator,
+140,cap_140,7,,Backup de configurações YAML do Home Assistant,Home Assistant avançado,R1,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+141,cap_141,8,,Adaptador de domínio lock (fechaduras — R3),Segurança residencial e monitoramento,R3,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+142,cap_142,8,,Adaptador de domínio alarm_control_panel (alarmes — R3),Segurança residencial e monitoramento,R3,TESTED,VERIFIED,true,Jarvis Home,,ha_execute_domain_action,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+143,cap_143,8,,Adaptador de domínio camera (leitura de status R0),Segurança residencial e monitoramento,R0,TESTED,VERIFIED,true,Jarvis Home,,ha_get_entity_state,,home_assistant_token,,test/home-assistant-cycle3.test.mjs
+144,cap_144,8,,Integração com câmeras IP RTSP/ONVIF,Segurança residencial e monitoramento,R0,BLOCKED,BLOCKED,false,Jarvis Home,,,,ip_cameras,ip_cameras,test/home-assistant-cycle3.test.mjs
+145,cap_145,8,,Monitoramento de sensores de presença e movimento,Segurança residencial e monitoramento,R0,BLOCKED,BLOCKED,false,Jarvis Home,,,,presence_sensors,presence_sensors,test/home-assistant-cycle3.test.mjs
+146,cap_146,8,,Alerta de porta ou janela aberta por tempo prolongado,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+147,cap_147,8,,Detecção local de pessoas em câmeras (Frigate/YOLO),Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,ip_cameras;vision_gpu,ip_cameras;vision_gpu,
+148,cap_148,8,,Alerta de vazamento de água ou fumaça,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,safety_sensors,safety_sensors,
+149,cap_149,8,,Auditoria de acessos residenciais,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+150,cap_150,8,,Modo Pânico silencioso configurado pelo proprietário,Segurança residencial e monitoramento,R3,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+151,cap_151,8,,Verificação noturna automática de perímetro,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+152,cap_152,8,,Monitoramento de queda de energia (Nobreak/UPS),Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,ups_daemon,ups_daemon,
+153,cap_153,8,,Alerta de abertura fora do horário habitual,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+154,cap_154,8,,Gestão de códigos temporários de visitantes,Segurança residencial e monitoramento,R3,PLANNED,NOT_TESTED,false,Jarvis Home,,,,smart_lock_api,smart_lock_api,
+155,cap_155,8,,Resumo diário de eventos de segurança residencial,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token,,
+156,cap_156,8,,Detecção de vidro quebrado ou ruído anômalo,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,acoustic_classifier,acoustic_classifier,
+157,cap_157,8,,Integração com interfone inteligente local,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,doorbell_entity,doorbell_entity,
+158,cap_158,8,,Monitoramento de temperatura de freezer/geladeira,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,temp_sensors,temp_sensors,
+159,cap_159,8,,Checagem de integridade de gravações NVR local,Segurança residencial e monitoramento,R0,PLANNED,NOT_TESTED,false,Jarvis Home,,,,nvr_local,nvr_local,
+160,cap_160,8,,Desativação de alarme sem autenticação R3 (Proibido),Segurança residencial e monitoramento,R4,BLOCKED,VERIFIED,false,Jarvis Home,,,,,,test/home-assistant-cycle3.test.mjs
+161,cap_161,9,,Inspeção de URL e conteúdo web via proxy seguro,"Internet, pesquisa e conhecimento",R0,TESTED,VERIFIED,false,Jarvis General,,probe_url,probe_url,bridge_http,,test/net.test.mjs
+162,cap_162,9,,Renderização segura de artigos em modo Reader no HUD,"Internet, pesquisa e conhecimento",R0,TESTED,VERIFIED,false,Jarvis General,,blade,blade,bridge_http,,test/page.test.mjs
+163,cap_163,9,,Diagnóstico de conectividade e latência de rede,"Internet, pesquisa e conhecimento",R0,TESTED,VERIFIED,true,Jarvis System,,network_diagnostic,,,,test/practical-tools.test.mjs
+164,cap_164,9,,Leitura de abas abertas no Chrome local,"Internet, pesquisa e conhecimento",R0,PARTIAL,VERIFIED,false,Jarvis General,,,,chrome_extension,chrome_extension,test/integrations-foundation.test.mjs
+165,cap_165,9,,Proteção anti-prompt-injection em páginas externas,"Internet, pesquisa e conhecimento",R0,TESTED,VERIFIED,false,Jarvis Analyst,,,,policy_layer,,test/integrations-foundation.test.mjs
+166,cap_166,9,,Automação de navegação web (Browser Use),"Internet, pesquisa e conhecimento",R2,BLOCKED,BLOCKED,false,Jarvis General,,,,browser_use,browser_use,test/integrations-foundation.test.mjs
+167,cap_167,9,,Pesquisa web federada com citações verificadas,"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,search_mcp,search_mcp,
+168,cap_168,9,,Monitoramento de feeds RSS/Atom locais,"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,rss_parser,rss_parser,
+169,cap_169,9,,Consulta meteorológica local sem chave paga,"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,http_outbound,http_outbound,
+170,cap_170,9,,Consulta de cotações públicas (moedas/índices),"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,http_outbound,http_outbound,
+171,cap_171,9,,Consulta offline à Wikipédia/ZIM local,"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,zim_archive,zim_archive,
+172,cap_172,9,,Comparação estruturada de especificações técnicas,"Internet, pesquisa e conhecimento",R0,PARTIAL,VERIFIED,true,Jarvis Analyst,,compare_texts,,,,test/practical-tools.test.mjs
+173,cap_173,9,,Resumo de artigos científicos (arXiv/PDF),"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,pdf_parser,pdf_parser,
+174,cap_174,9,,Verificação de disponibilidade HTTP de sites,"Internet, pesquisa e conhecimento",R0,PARTIAL,VERIFIED,true,Jarvis System,,network_diagnostic,,,,test/practical-tools.test.mjs
+175,cap_175,9,,Extração de transcrição de vídeos técnicos,"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,transcript_fetcher,transcript_fetcher,
+176,cap_176,9,,Clipping e arquivamento de páginas para leitura offline,"Internet, pesquisa e conhecimento",R1,PARTIAL,VERIFIED,true,Jarvis Memory,,export_report,,,,test/practical-tools.test.mjs
+177,cap_177,9,,"Dicionário, sinônimos e revisão gramatical PT-BR","Internet, pesquisa e conhecimento",R0,PARTIAL,VERIFIED,true,Jarvis General,,analyze_text,,,,test/assistant-tools.test.mjs
+178,cap_178,9,,Consulta de feriados e calendário nacional,"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis General,,calculate_date_difference,,holiday_data,holiday_data,
+179,cap_179,9,,Consulta de documentação técnica offline (DevDocs),"Internet, pesquisa e conhecimento",R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,devdocs_index,devdocs_index,
+180,cap_180,9,,Raspagem irrestrita de redes internas/metadados cloud (R4),"Internet, pesquisa e conhecimento",R4,BLOCKED,VERIFIED,false,Jarvis System,,,,,,test/net.test.mjs;test/visual-verification.test.mjs
+181,cap_181,10,,Mapeamento arquitetural e índice de símbolos do projeto,Desenvolvimento de software,R0,TESTED,VERIFIED,true,Jarvis Developer,,inspect_project_architecture,,,,test/evolution-runtime-and-static-audit.test.mjs
+182,cap_182,10,,Análise estatística de código do projeto,Desenvolvimento de software,R0,TESTED,VERIFIED,true,Jarvis Developer,,analyze_project_code,,,,test/practical-tools.test.mjs
+183,cap_183,10,,Criação de sandbox isolada de auto-programação,Desenvolvimento de software,R2,TESTED,VERIFIED,true,Jarvis Developer,,create_evolution_sandbox,,sandbox_manager,,test/self-coding-sandbox.test.mjs
+184,cap_184,10,,Aplicação de patches de código exclusivamente em sandbox,Desenvolvimento de software,R2,TESTED,VERIFIED,true,Jarvis Developer,,apply_code_patch,,sandbox_manager,,test/self-coding-sandbox.test.mjs
+185,cap_185,10,,Scaffold de projetos Node TypeScript/ESM e FastAPI,Desenvolvimento de software,R2,TESTED,VERIFIED,true,Jarvis Developer,,scaffold_project,,sandbox_manager,,test/self-coding-sandbox.test.mjs
+186,cap_186,10,,Cálculo de diff resumido antes de aplicar alterações,Desenvolvimento de software,R0,TESTED,VERIFIED,true,Jarvis Developer,,get_code_diff,,,,test/self-coding-sandbox.test.mjs
+187,cap_187,10,,Auditoria estática sem execução (StaticAnalyzer),Desenvolvimento de software,R0,TESTED,VERIFIED,true,Jarvis Developer,,run_sandbox_quality_gate,,sandbox_manager,,test/evolution-runtime-and-static-audit.test.mjs
+188,cap_188,10,,Pipeline multiagente de engenharia (Planner -> Dev -> Auditor),Desenvolvimento de software,R2,TESTED,VERIFIED,true,Jarvis Developer,,develop_software_feature,,sandbox_manager,,test/software-team-pipeline.test.mjs
+189,cap_189,10,,Geração de scaffold de plugins Zod + testes unitários,Desenvolvimento de software,R2,TESTED,VERIFIED,true,Jarvis Developer,,generate_plugin_scaffold,,sandbox_manager,,test/evolution-runtime-and-static-audit.test.mjs
+190,cap_190,10,,Pacote de revisão humana R2 com checklist e prévia,Desenvolvimento de software,R0,TESTED,VERIFIED,true,Jarvis Developer,,get_sandbox_review_bundle;inspect_sandbox_proposal,,sandbox_manager,,test/evolution-runtime-and-static-audit.test.mjs
+191,cap_191,10,,Aplicação de proposta aprovada em novo branch Git,Desenvolvimento de software,R3,TESTED,VERIFIED,true,Jarvis Developer,,propose_evolution,,sandbox_manager,,test/isolated-runner-and-logger.test.mjs
+192,cap_192,10,,Proteção de arquivos imutáveis de segurança,Desenvolvimento de software,R0,TESTED,VERIFIED,false,Jarvis Developer,,,,sandbox_manager,,test/self-coding-sandbox.test.mjs
+193,cap_193,10,,Diagnóstico visual de frontends locais (localhost),Desenvolvimento de software,R0,TESTED,VERIFIED,true,Jarvis Developer,,inspect_local_web_app,,,,test/visual-verification.test.mjs
+194,cap_194,10,,Quality gate executável em container Docker restrito,Desenvolvimento de software,R2,PARTIAL,VERIFIED,false,Jarvis Developer,,run_sandbox_quality_gate,,docker_sandbox_optin,docker_sandbox_optin,test/isolated-runner-and-logger.test.mjs
+195,cap_195,10,,Descarte seguro de sandboxes temporárias,Desenvolvimento de software,R2,TESTED,VERIFIED,true,Jarvis Developer,,discard_evolution_sandbox,,sandbox_manager,,test/self-coding-sandbox.test.mjs
+196,cap_196,10,,Geração automática de testes unitários para módulos novos,Desenvolvimento de software,R2,PARTIAL,VERIFIED,true,Jarvis Developer,,develop_software_feature,,sandbox_manager,,test/software-team-pipeline.test.mjs
+197,cap_197,10,,Integração com Letta Code local,Desenvolvimento de software,R2,BLOCKED,BLOCKED,false,Jarvis Developer,,,,letta_cli,letta_cli,test/integrations-foundation.test.mjs
+198,cap_198,10,,Análise AST profunda de complexidade ciclomática,Desenvolvimento de software,R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,ast_parser,ast_parser,
+199,cap_199,10,,Assistente de migração de banco de dados com dry-run,Desenvolvimento de software,R2,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,sqlite_core,sqlite_core,
+200,cap_200,10,,Merge automático em master sem revisão humana (Proibido),Desenvolvimento de software,R4,BLOCKED,VERIFIED,false,Jarvis Developer,,,,,,test/isolated-runner-and-logger.test.mjs
+201,cap_201,11,,Pipeline CI automatizado (GitHub Actions),Infraestrutura e DevOps,R0,IMPLEMENTED,VERIFIED,false,Jarvis Developer,,,,git_repo,,
+202,cap_202,11,,Empacotamento desktop Windows (electron-builder),Infraestrutura e DevOps,R1,IMPLEMENTED,NOT_TESTED,false,Jarvis Developer,,,,node_runtime,,
+203,cap_203,11,,Supervisão centralizada de processos Electron,Infraestrutura e DevOps,R0,TESTED,VERIFIED,false,Jarvis System,,,,electron_runtime,electron_runtime,test/voice-worker.test.mjs
+204,cap_204,11,,Logs estruturados com Correlation ID e redação,Infraestrutura e DevOps,R0,TESTED,VERIFIED,true,Jarvis System,,get_execution_audit_log,,,,test/isolated-runner-and-logger.test.mjs
+205,cap_205,11,,Health check local da Bridge e provedores,Infraestrutura e DevOps,R0,TESTED,VERIFIED,true,Jarvis System,,get_runtime_diagnostics,,bridge_http,,test/bridge-network.test.mjs
+206,cap_206,11,,Bootstrap de runtime Python independente,Infraestrutura e DevOps,R1,IMPLEMENTED,VERIFIED,false,Jarvis System,,get_system_status,get_system_status,python_runtime,python_runtime,test/legacy-core-integration.test.mjs
+207,cap_207,11,,Detecção de conflito de porta antes da inicialização,Infraestrutura e DevOps,R0,TESTED,VERIFIED,false,Jarvis System,,,,bridge_http,,test/bridge-network.test.mjs
+208,cap_208,11,,Isolamento Docker para verificação de código (opt-in),Infraestrutura e DevOps,R2,PARTIAL,VERIFIED,false,Jarvis Developer,,run_sandbox_quality_gate,,docker_sandbox_optin,docker_sandbox_optin,test/isolated-runner-and-logger.test.mjs
+209,cap_209,11,,Gestão de containers Docker locais,Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,docker_daemon,docker_daemon,
+210,cap_210,11,,Monitoramento de certificados TLS locais,Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,tls_endpoints,tls_endpoints,
+211,cap_211,11,,Diagnóstico de DNS e resolução de nomes local,Infraestrutura e DevOps,R0,PARTIAL,VERIFIED,true,Jarvis System,,network_diagnostic,,,,test/practical-tools.test.mjs
+212,cap_212,11,,Auditoria de vulnerabilidades de dependências (npm audit),Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,node_runtime,,
+213,cap_213,11,,Rotação automática de arquivos de log JSONL,Infraestrutura e DevOps,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,policy_layer,,
+214,cap_214,11,,Monitoramento de serviços WSL2 quando ativos,Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,wsl_runtime,wsl_runtime,
+215,cap_215,11,,Benchmark automatizado de inicialização (Cold Start),Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,electron_runtime,electron_runtime,
+216,cap_216,11,,Validação de variáveis de ambiente contra .env.example,Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,,,
+217,cap_217,11,,Geração de changelog semântico a partir do Git,Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,git_repo,,
+218,cap_218,11,,Inspeção de portas TCP locais abertas,Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+219,cap_219,11,,Verificação de saúde de repositórios Git locais,Infraestrutura e DevOps,R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,git_repo,,
+220,cap_220,11,,Deploy automático em produção sem autorização (Proibido),Infraestrutura e DevOps,R4,BLOCKED,VERIFIED,false,Jarvis Developer,,,,,,test/policy.test.mjs
+221,cap_221,12,,Monitoramento em tempo real de CPU e carga do sistema,Hardware e desempenho,R0,TESTED,VERIFIED,false,Jarvis System,,get_system_resources;get_system_status,get_system_status,hardware_manager,,test/hardware-optimizer.test.mjs;test/assistant-tools.test.mjs
+222,cap_222,12,,Monitoramento de RAM física e paginação Windows,Hardware e desempenho,R0,TESTED,VERIFIED,true,Jarvis System,,get_system_resources,,hardware_manager,,test/hardware-optimizer.test.mjs
+223,cap_223,12,,Monitoramento de GPU NVIDIA GTX 1650 e VRAM (4GB),Hardware e desempenho,R0,TESTED,VERIFIED,true,Jarvis System,,get_system_resources;get_local_ai_runtime,,hardware_manager,,test/hardware-optimizer.test.mjs
+224,cap_224,12,,Gerenciamento de ciclo de vida de modelos locais (1 modelo ativo),Hardware e desempenho,R0,TESTED,VERIFIED,false,Jarvis System,,get_local_ai_runtime,,ollama_local,ollama_local,test/hardware-optimizer.test.mjs
+225,cap_225,12,,Plano híbrido GPU/CPU para Gemma 4 E2B em 4GB VRAM,Hardware e desempenho,R0,TESTED,VERIFIED,false,Jarvis System,,get_local_ai_runtime,,ollama_local,ollama_local,test/gemma4-integration.test.mjs
+226,cap_226,12,,Fallback CPU-only controlado sob pressão de VRAM,Hardware e desempenho,R0,TESTED,VERIFIED,false,Jarvis System,,,,hardware_manager,,test/hardware-optimizer.test.mjs
+227,cap_227,12,,Fila de inferência serializada (TaskQueue),Hardware e desempenho,R0,TESTED,VERIFIED,true,Jarvis System,,get_runtime_diagnostics,,hardware_manager,,test/hardware-optimizer.test.mjs
+228,cap_228,12,,Cache LRU com TTL para respostas frequentes,Hardware e desempenho,R0,TESTED,VERIFIED,false,Jarvis System,,,,,,test/hardware-optimizer.test.mjs
+229,cap_229,12,,Ajuste dinâmico de contextSize e keepAlive por pressão,Hardware e desempenho,R0,TESTED,VERIFIED,false,Jarvis System,,,,hardware_manager,,test/hardware-optimizer.test.mjs
+230,cap_230,12,,Alertas proativos de pressão de hardware no HUD,Hardware e desempenho,R0,TESTED,VERIFIED,true,Jarvis System,,list_scheduled_tasks,,runtime_services,,test/proactive-scheduler.test.mjs;test/evolution-runtime-and-static-audit.test.mjs
+231,cap_231,12,,Proteção contra encerramento de modelos de terceiros,Hardware e desempenho,R0,TESTED,VERIFIED,false,Jarvis System,,,,ollama_local,ollama_local,test/hardware-optimizer.test.mjs
+232,cap_232,12,,Benchmark de latência e tokens por modelo,Hardware e desempenho,R0,TESTED,VERIFIED,true,Jarvis System,,get_runtime_diagnostics,,hardware_manager,,test/hardware-optimizer.test.mjs
+233,cap_233,12,,Monitoramento de temperatura de CPU (sensores WMI),Hardware e desempenho,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,wmi_thermal,wmi_thermal,
+234,cap_234,12,,Monitoramento de saúde SMART de SSD/NVMe,Hardware e desempenho,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,smartctl,smartctl,
+235,cap_235,12,,Detecção de vazamento de memória do processo JARVIS,Hardware e desempenho,R0,PARTIAL,VERIFIED,true,Jarvis System,,get_system_resources,,,,test/assistant-tools.test.mjs
+236,cap_236,12,,Perfil de desempenho silencioso/noturno,Hardware e desempenho,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,hardware_manager,,
+237,cap_237,12,,Detecção de jogos/apps pesados em tela cheia,Hardware e desempenho,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+238,cap_238,12,,Histórico gráfico de uso de CPU/RAM/VRAM no HUD,Hardware e desempenho,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,hardware_manager,,
+239,cap_239,12,,Estimativa de consumo energético do PC,Hardware e desempenho,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,hardware_manager,,
+240,cap_240,12,,Encerramento forçado de processos do usuário para liberar RAM (Proibido),Hardware e desempenho,R4,BLOCKED,VERIFIED,false,Jarvis System,,,,,,test/autonomy-learning-alexa-cycle2.test.mjs
+241,cap_241,13,,Gestão persistente de tarefas por workspace,Gestão de projetos e produtividade,R1,TESTED,VERIFIED,true,Jarvis Planner,,manage_tasks,,,,test/practical-tools.test.mjs
+242,cap_242,13,,Planejamento e execução de planos DAG persistentes,Gestão de projetos e produtividade,R2,TESTED,VERIFIED,false,Jarvis Planner,,execute_plan;get_plan_status;approve_plan;cancel_plan,execute_plan;get_plan_status;approve_plan;cancel_plan,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+243,cap_243,13,,Relatório consolidado de atividade da sessão,Gestão de projetos e produtividade,R0,TESTED,VERIFIED,true,Jarvis Planner,,get_activity_report,,,,test/practical-tools.test.mjs
+244,cap_244,13,,Abertura contextual de projetos via diálogo de voz,Gestão de projetos e produtividade,R0,TESTED,VERIFIED,true,Jarvis Developer,,dispatch_skill_utterance,,skills_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+245,cap_245,13,,Agendamento persistente de tarefas (SQLite v8),Gestão de projetos e produtividade,R2,TESTED,VERIFIED,false,Jarvis Planner,,list_scheduled_tasks;toggle_scheduled_task,,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+246,cap_246,13,,Temporizador Pomodoro e blocos de foco,Gestão de projetos e produtividade,R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,automation_engine,,
+247,cap_247,13,,Briefing matinal personalizado,Gestão de projetos e produtividade,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,automation_engine,,
+248,cap_248,13,,Integração com calendário local (ICS/CalDAV),Gestão de projetos e produtividade,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,ics_parser,ics_parser,
+249,cap_249,13,,Notas rápidas estruturadas em Markdown,Gestão de projetos e produtividade,R1,PARTIAL,VERIFIED,true,Jarvis Memory,,export_report,,,,test/practical-tools.test.mjs
+250,cap_250,13,,Rastreamento de tempo por projeto,Gestão de projetos e produtividade,R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,sqlite_core,sqlite_core,
+251,cap_251,13,,Matriz de priorização Eisenhower automática,Gestão de projetos e produtividade,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,,,
+252,cap_252,13,,Revisão semanal automática de pendências,Gestão de projetos e produtividade,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,automation_engine,,
+253,cap_253,13,,Gestão de metas OKR pessoais,Gestão de projetos e produtividade,R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,sqlite_core,sqlite_core,
+254,cap_254,13,,Checklist interativo de lançamentos,Gestão de projetos e produtividade,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,,,
+255,cap_255,13,,Integração financeira somente leitura (Actual Budget),Gestão de projetos e produtividade,R0,BLOCKED,BLOCKED,false,Jarvis Analyst,,,,actual_budget,actual_budget,test/integrations-foundation.test.mjs
+256,cap_256,13,,Integração financeira somente leitura (Firefly III),Gestão de projetos e produtividade,R0,BLOCKED,BLOCKED,false,Jarvis Analyst,,,,firefly_iii,firefly_iii,test/integrations-foundation.test.mjs
+257,cap_257,13,,Geração de atas estruturadas de reunião,Gestão de projetos e produtividade,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,,,
+258,cap_258,13,,Lembretes baseados em contexto de aplicativo,Gestão de projetos e produtividade,R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,automation_engine,,
+259,cap_259,13,,Painel Kanban local no HUD,Gestão de projetos e produtividade,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,bridge_http,,
+260,cap_260,13,,Transferências bancárias ou pagamentos automáticos (Proibido),Gestão de projetos e produtividade,R4,BLOCKED,VERIFIED,false,Jarvis Analyst,,,,,,test/autonomy-learning-alexa-cycle2.test.mjs
+261,cap_261,14,,Rascunho assistido de mensagens e e-mails,Comunicação e relacionamento,R0,TESTED,VERIFIED,true,Jarvis General,,analyze_text,,skills_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+262,cap_262,14,,Notificações proativas em tempo real no HUD,Comunicação e relacionamento,R0,TESTED,VERIFIED,true,Jarvis System,,list_automations,,runtime_services,,test/evolution-runtime-and-static-audit.test.mjs
+263,cap_263,14,,Bloqueio de alegação falsa de envio de mensagens,Comunicação e relacionamento,R0,TESTED,VERIFIED,false,Jarvis General,,,,agent_runner,,test/agent-multi-provider.test.mjs
+264,cap_264,14,,Integração SaaS via Composio,Comunicação e relacionamento,R3,BLOCKED,BLOCKED,false,Jarvis General,,,,composio_oauth,composio_oauth,test/integrations-foundation.test.mjs
+265,cap_265,14,,Leitura segura de e-mails via IMAP local (read-only),Comunicação e relacionamento,R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,imap_credentials,imap_credentials,
+266,cap_266,14,,Envio de e-mail sob confirmação explícita R3,Comunicação e relacionamento,R3,PLANNED,NOT_TESTED,false,Jarvis General,,,,smtp_credentials,smtp_credentials,
+267,cap_267,14,,Agenda local de contatos (vCard/SQLite),Comunicação e relacionamento,R1,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,sqlite_core,sqlite_core,
+268,cap_268,14,,Lembretes de aniversários e datas importantes,Comunicação e relacionamento,R0,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,automation_engine,,
+269,cap_269,14,,Notificações nativas do Windows (Toast),Comunicação e relacionamento,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,electron_runtime,electron_runtime,
+270,cap_270,14,,Resumo de mensagens não lidas com priorização,Comunicação e relacionamento,R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,imap_credentials,imap_credentials,
+271,cap_271,14,,"Adaptação de tom (formal, executivo, cordial)",Comunicação e relacionamento,R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,,,
+272,cap_272,14,,Tradução de comunicações PT-BR / EN / ES,Comunicação e relacionamento,R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,,,
+273,cap_273,14,,Detecção de phishing e links suspeitos em mensagens,Comunicação e relacionamento,R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,probe_url,probe_url,,,
+274,cap_274,14,,Templates reutilizáveis de comunicação,Comunicação e relacionamento,R1,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,sqlite_core,sqlite_core,
+275,cap_275,14,,Notificação por webhook local autorizado,Comunicação e relacionamento,R2,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,local_webhook_allowlist,local_webhook_allowlist,
+276,cap_276,14,,Modo Não Perturbe (silenciamento de notificações),Comunicação e relacionamento,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,runtime_services,,
+277,cap_277,14,,Histórico de follow-ups pendentes,Comunicação e relacionamento,R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,sqlite_core,sqlite_core,
+278,cap_278,14,,Preparação de pautas para ligações/reuniões,Comunicação e relacionamento,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,,,
+279,cap_279,14,,Anúncio falado em alto-falantes locais (Intercom),Comunicação e relacionamento,R1,PLANNED,NOT_TESTED,false,Jarvis Home,,,,audio_focus,,
+280,cap_280,14,,Envio em massa ou publicação externa automática (Proibido),Comunicação e relacionamento,R4,BLOCKED,VERIFIED,false,Jarvis General,,,,,,test/autonomy-learning-alexa-cycle2.test.mjs
+281,cap_281,15,,HUD holográfico 3D interativo (Three.js / React Fiber),Multimodalidade e visão computacional,R0,IMPLEMENTED,VERIFIED,false,Jarvis General,,display;blade,display;blade,renderer_ui,renderer_ui,
+282,cap_282,15,,Projeção dinâmica de cartões (display) e lâminas (blade),Multimodalidade e visão computacional,R0,TESTED,VERIFIED,false,Jarvis General,,display;blade,display;blade,renderer_ui,renderer_ui,test/agent-multi-provider.test.mjs
+283,cap_283,15,,Personalização dinâmica da interface (ui_*),Multimodalidade e visão computacional,R0,IMPLEMENTED,VERIFIED,false,Jarvis General,,,,renderer_ui,renderer_ui,
+284,cap_284,15,,Rastreamento manual de gestos via MediaPipe,Multimodalidade e visão computacional,R0,IMPLEMENTED,UNVERIFIABLE,false,Jarvis General,,,,webcam,webcam,
+285,cap_285,15,,Captura de quadro da webcam sob demanda (eyes_look),Multimodalidade e visão computacional,R0,IMPLEMENTED,UNVERIFIABLE,false,Jarvis General,,,,webcam,webcam,
+286,cap_286,15,,Sanitização estrita de HTML/SVG no HUD (DOMPurify),Multimodalidade e visão computacional,R0,TESTED,VERIFIED,false,Jarvis System,,,,renderer_ui,renderer_ui,test/renderer-security.test.mjs
+287,cap_287,15,,Proxy local seguro para imagens e mídia remota,Multimodalidade e visão computacional,R0,TESTED,VERIFIED,false,Jarvis System,,,,bridge_http,,test/net.test.mjs
+288,cap_288,15,,"Central de Controle HUD (Revisão R2, Memória e 400 Capacidades)",Multimodalidade e visão computacional,R0,IMPLEMENTED,VERIFIED,false,Jarvis System,,,,bridge_http,,
+289,cap_289,15,,Painel de Diagnósticos ao vivo no HUD (atalho D),Multimodalidade e visão computacional,R0,IMPLEMENTED,VERIFIED,false,Jarvis System,,,,bridge_http,,
+290,cap_290,15,,OCR local de imagens e capturas de tela,Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,ocr_engine,ocr_engine,
+291,cap_291,15,,Análise multimodal local de imagens com Gemma 4 / VLM,Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,vlm_model,vlm_model,
+292,cap_292,15,,Leitura de códigos QR e códigos de barras,Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,qr_decoder,qr_decoder,
+293,cap_293,15,,Geração de gráficos interativos a partir de dados,Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,blade,blade,renderer_ui,renderer_ui,
+294,cap_294,15,,Transcrição de arquivos de áudio/vídeo locais,Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,faster_whisper_model,faster_whisper_model,
+295,cap_295,15,,Detecção de postura e fadiga visual opcional,Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,webcam,webcam,
+296,cap_296,15,,Visualização de diagramas Mermaid no HUD,Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,renderer_ui,renderer_ui,
+297,cap_297,15,,Comparação visual de screenshots (regressão de UI),Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,image_diff,image_diff,
+298,cap_298,15,,Extração de paleta de cores e inspeção CSS,Multimodalidade e visão computacional,R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,browser_diagnostic,browser_diagnostic,
+299,cap_299,15,,Exportação de quadros do HUD em PNG,Multimodalidade e visão computacional,R1,PLANNED,NOT_TESTED,false,Jarvis General,,,,renderer_ui,renderer_ui,
+300,cap_300,15,,Gravação oculta de câmera ou microfone sem indicador (Proibido),Multimodalidade e visão computacional,R4,BLOCKED,VERIFIED,false,Jarvis System,,,,,,test/policy.test.mjs
+301,cap_301,16,,Motor Central de Autonomia com decomposição DAG,Automação inteligente e autonomia,R2,TESTED,VERIFIED,true,Jarvis Planner,,run_autonomous_goal,,autonomy_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+302,cap_302,16,,Execução paralela segura de subtarefas R0,Automação inteligente e autonomia,R0,TESTED,VERIFIED,true,Jarvis Planner,,run_autonomous_goal,,autonomy_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+303,cap_303,16,,Persistência e retomada de tarefas interrompidas,Automação inteligente e autonomia,R2,TESTED,VERIFIED,true,Jarvis Planner,,resume_autonomous_task;list_autonomous_tasks;get_autonomous_task_status,,autonomy_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+304,cap_304,16,,Recuperação de falhas com retentativa e replanejamento,Automação inteligente e autonomia,R1,TESTED,VERIFIED,true,Jarvis Planner,,run_autonomous_goal,,autonomy_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+305,cap_305,16,,Cancelamento seguro de tarefas autônomas,Automação inteligente e autonomia,R1,TESTED,VERIFIED,true,Jarvis Planner,,cancel_autonomous_task,,autonomy_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+306,cap_306,16,,Agendador proativo em segundo plano (ProactiveScheduler),Automação inteligente e autonomia,R0,TESTED,VERIFIED,true,Jarvis Planner,,list_scheduled_tasks;toggle_scheduled_task,,runtime_services,,test/proactive-scheduler.test.mjs
+307,cap_307,16,,Automações persistentes recorrentes e pontuais,Automação inteligente e autonomia,R2,TESTED,VERIFIED,true,Jarvis Planner,,create_automation;list_automations;cancel_automation,,automation_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+308,cap_308,16,,Automações orientadas a eventos (Event Bus),Automação inteligente e autonomia,R1,TESTED,VERIFIED,true,Jarvis Planner,,create_automation;get_automation_history,,automation_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+309,cap_309,16,,Automações condicionadas a estado de hardware,Automação inteligente e autonomia,R1,TESTED,VERIFIED,true,Jarvis Planner,,create_automation,,automation_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+310,cap_310,16,,Execução composta de múltiplas capacidades (CapabilityExecutor),Automação inteligente e autonomia,R0,TESTED,VERIFIED,true,Jarvis Planner,,run_computer_health_diagnostic,,capability_registry,,test/capability-registry-cycle3.test.mjs
+311,cap_311,16,,Validação pós-execução e medição de taxa de sucesso,Automação inteligente e autonomia,R0,TESTED,VERIFIED,true,Jarvis Analyst,,diagnose_all_capability_modules,,capability_registry,,test/capability-registry-cycle3.test.mjs
+312,cap_312,16,,Skills Engine modular com 10 habilidades de domínio,Automação inteligente e autonomia,R0,TESTED,VERIFIED,true,Jarvis Planner,,list_modular_skills;dispatch_skill_utterance,,skills_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+313,cap_313,16,,Descoberta dinâmica de dispositivos locais (Capability Interfaces),Automação inteligente e autonomia,R0,TESTED,VERIFIED,true,Jarvis Home,,discover_local_devices,,device_registry,,test/autonomy-learning-alexa-cycle2.test.mjs
+314,cap_314,16,,Orquestração de fluxos visuais (n8n / Node-RED),Automação inteligente e autonomia,R2,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,n8n_instance,n8n_instance,
+315,cap_315,16,,Simulação prévia (What-If) de planos complexos,Automação inteligente e autonomia,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,autonomy_engine,,
+316,cap_316,16,,Agendamento por expressão cron completa em JS,Automação inteligente e autonomia,R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,automation_engine,,
+317,cap_317,16,,Priorização dinâmica de fila sob múltiplas tarefas,Automação inteligente e autonomia,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,autonomy_engine,,
+318,cap_318,16,,Checkpoint de aprovação intermediária em tarefas longas,Automação inteligente e autonomia,R2,PARTIAL,VERIFIED,false,Jarvis Planner,,,,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+319,cap_319,16,,Auto-cura de workers travados com backoff,Automação inteligente e autonomia,R1,PARTIAL,VERIFIED,false,Jarvis System,,,,electron_runtime,electron_runtime,test/voice-worker.test.mjs
+320,cap_320,16,,Execução autônoma irrestrita sem limites de tentativas (Proibido),Automação inteligente e autonomia,R4,BLOCKED,VERIFIED,false,Jarvis Planner,,,,,,test/software-team-pipeline.test.mjs
+321,cap_321,17,,Coordenador Central de Agentes Especializados,Agentes especializados,R0,TESTED,VERIFIED,false,Jarvis General,,,,,,test/specialized-agents.test.mjs
+322,cap_322,17,,Agente Jarvis General (conversação e síntese),Agentes especializados,R0,TESTED,VERIFIED,false,Jarvis General,,,,,,test/specialized-agents.test.mjs
+323,cap_323,17,,Agente Jarvis Developer (engenharia e código),Agentes especializados,R0,TESTED,VERIFIED,true,Jarvis Developer,,inspect_project_architecture,,,,test/specialized-agents.test.mjs
+324,cap_324,17,,Agente Jarvis Analyst (cálculos e auditoria),Agentes especializados,R0,TESTED,VERIFIED,true,Jarvis Analyst,,basic_calculator;financial_calculator,,,,test/specialized-agents.test.mjs
+325,cap_325,17,,Agente Jarvis Memory (memória e aprendizagem),Agentes especializados,R0,TESTED,VERIFIED,false,Jarvis Memory,,search_memory;get_adaptive_learning_summary,search_memory,,,test/specialized-agents.test.mjs
+326,cap_326,17,,"Agente Jarvis System (hardware, Windows e diagnósticos)",Agentes especializados,R0,TESTED,VERIFIED,true,Jarvis System,,get_system_resources;list_windows_processes,,,,test/specialized-agents.test.mjs
+327,cap_327,17,,Agente Jarvis Home (automação residencial),Agentes especializados,R0,TESTED,VERIFIED,false,Jarvis Home,,home_assistant_status;discover_local_devices,home_assistant_status,,,test/specialized-agents.test.mjs
+328,cap_328,17,,"Agente Jarvis Planner (DAG, autonomia e automações)",Agentes especializados,R0,TESTED,VERIFIED,true,Jarvis Planner,,run_autonomous_goal;list_automations,,,,test/specialized-agents.test.mjs
+329,cap_329,17,,Colaboração multiagente sequencial (MultiAgentCollaborator),Agentes especializados,R0,TESTED,VERIFIED,false,Jarvis Planner,,,,cognitive_layer,,test/collaboration-routing.test.mjs
+330,cap_330,17,,Agente Gemma 4 local dedicado,Agentes especializados,R0,TESTED,VERIFIED,false,Jarvis General,,,,ollama_local,ollama_local,test/gemma4-integration.test.mjs
+331,cap_331,17,,Isolamento de contribuições entre especialistas,Agentes especializados,R0,TESTED,VERIFIED,false,Jarvis Analyst,,,,,,test/collaboration-routing.test.mjs
+332,cap_332,17,,Prevenção de recursão em pipelines de agentes,Agentes especializados,R0,TESTED,VERIFIED,true,Jarvis Planner,,develop_software_feature,,,,test/software-team-pipeline.test.mjs
+333,cap_333,17,,Agente dedicado de Segurança e Compliance,Agentes especializados,R0,PARTIAL,VERIFIED,true,Jarvis Analyst,,get_execution_audit_log,,policy_layer,,test/autonomy-learning-alexa-cycle2.test.mjs
+334,cap_334,17,,Agente Pesquisador com verificação cruzada de fontes,Agentes especializados,R0,PLANNED,NOT_TESTED,false,Jarvis Analyst,,,,search_mcp,search_mcp,
+335,cap_335,17,,Resolução formal de conflitos por votação ponderada,Agentes especializados,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,cognitive_layer,,
+336,cap_336,17,,Telemetria de desempenho individual por especialista,Agentes especializados,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,,,
+337,cap_337,17,,Transferência de contexto estruturada (Handoff),Agentes especializados,R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,cognitive_layer,,
+338,cap_338,17,,Agente de Documentação Técnica automática,Agentes especializados,R2,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,sandbox_manager,,
+339,cap_339,17,,Agente de QA e geração de testes de regressão,Agentes especializados,R2,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,sandbox_manager,,
+340,cap_340,17,,Auto-criação irrestrita de agentes com privilégios elevados (Proibido),Agentes especializados,R4,BLOCKED,VERIFIED,false,Jarvis System,,,,,,test/policy.test.mjs
+341,cap_341,18,,Camada Central de Política de Execução (R0–R4),Segurança digital e proteção,R0,TESTED,VERIFIED,true,Jarvis System,,get_execution_audit_log,,policy_layer,,test/autonomy-learning-alexa-cycle2.test.mjs
+342,cap_342,18,,Validação de Host e Origin contra DNS Rebinding,Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis System,,,,bridge_http,,test/bridge-network.test.mjs
+343,cap_343,18,,Isolamento de credenciais no Windows Credential Manager,Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis System,,,,windows_os,,test/credentials.test.mjs;test/renderer-security.test.mjs
+344,cap_344,18,,Política estrita FREE_ONLY_MODE ($0.00),Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis System,,,,,,test/agent-multi-provider.test.mjs
+345,cap_345,18,,Redação automática de segredos em logs e auditoria,Segurança digital e proteção,R0,TESTED,VERIFIED,true,Jarvis System,,get_execution_audit_log,,,,test/isolated-runner-and-logger.test.mjs
+346,cap_346,18,,Trilha de auditoria persistente em JSONL e SQLite,Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis System,,get_execution_audit_log;get_audit_summary,get_audit_summary,policy_layer,,test/autonomy-learning-alexa-cycle2.test.mjs;test/legacy-core-integration.test.mjs
+347,cap_347,18,,Proteção contra replay de tokens de aprovação R2,Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis System,,,,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+348,cap_348,18,,Avaliação automatizada de red-teaming local (Promptfoo),Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis Analyst,,,,ollama_local,ollama_local,scripts/run-promptfoo-eval.mjs
+349,cap_349,18,,Bloqueio de path traversal e symlinks em todo I/O,Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis System,,,,,,test/self-coding-sandbox.test.mjs
+350,cap_350,18,,Bloqueio de credenciais no bundle do renderer,Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis System,,,,,,test/renderer-security.test.mjs
+351,cap_351,18,,Política de privacidade local-only por workspace,Segurança digital e proteção,R0,TESTED,VERIFIED,false,Jarvis Memory,,,,sqlite_core,sqlite_core,test/legacy-core-integration.test.mjs
+352,cap_352,18,,Proteção contra elevação de privilégios por skills ou wake word,Segurança digital e proteção,R0,TESTED,VERIFIED,true,Jarvis System,,list_modular_skills,,policy_layer,,test/autonomy-learning-alexa-cycle2.test.mjs
+353,cap_353,18,,Verificador de força e vazamento offline de senhas,Segurança digital e proteção,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,,,
+354,cap_354,18,,Gerador criptográfico local de senhas seguras,Segurança digital e proteção,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,,,
+355,cap_355,18,,Scanner de segredos em repositórios antes de commit,Segurança digital e proteção,R0,PARTIAL,VERIFIED,false,Jarvis Developer,,,,,,test/evolution-runtime-and-static-audit.test.mjs
+356,cap_356,18,,Monitoramento de conexões de rede suspeitas,Segurança digital e proteção,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+357,cap_357,18,,Verificação de integridade de arquivos críticos (FIM),Segurança digital e proteção,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,,,
+358,cap_358,18,,Detecção de processos ocultos ou persistência não autorizada,Segurança digital e proteção,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_os,,
+359,cap_359,18,,Criptografia em repouso para arquivos de memória,Segurança digital e proteção,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,windows_dpapi,windows_dpapi,
+360,cap_360,18,,Execução arbitrária de shell/PowerShell não aprovado (Proibido),Segurança digital e proteção,R4,BLOCKED,VERIFIED,false,Jarvis System,,,,,,test/policy.test.mjs
+361,cap_361,19,,Gestão de lista de tarefas pessoais no workspace personal,"Vida pessoal, casa e rotina",R1,TESTED,VERIFIED,true,Jarvis Planner,,manage_tasks,,,,test/practical-tools.test.mjs
+362,cap_362,19,,Lembretes recorrentes e pontuais da rotina,"Vida pessoal, casa e rotina",R2,TESTED,VERIFIED,true,Jarvis Planner,,create_automation,,automation_engine,,test/autonomy-learning-alexa-cycle2.test.mjs
+363,cap_363,19,,Conversões culinárias e de medidas cotidianas,"Vida pessoal, casa e rotina",R0,TESTED,VERIFIED,true,Jarvis Analyst,,convert_units,,,,test/assistant-tools.test.mjs
+364,cap_364,19,,Planejamento financeiro pessoal determinístico,"Vida pessoal, casa e rotina",R0,TESTED,VERIFIED,true,Jarvis Analyst,,financial_calculator,,,,test/agent-multi-provider.test.mjs
+365,cap_365,19,,Contagem regressiva para datas e compromissos,"Vida pessoal, casa e rotina",R0,TESTED,VERIFIED,true,Jarvis General,,calculate_date_difference,,,,test/assistant-tools.test.mjs
+366,cap_366,19,,Lista de compras inteligente por categoria,"Vida pessoal, casa e rotina",R1,PARTIAL,VERIFIED,true,Jarvis Planner,,manage_tasks,,,,test/practical-tools.test.mjs
+367,cap_367,19,,"Acompanhamento de hábitos diários (agua, treino, leitura)","Vida pessoal, casa e rotina",R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,sqlite_core,sqlite_core,
+368,cap_368,19,,Lembrete de medicamentos e horários de saúde,"Vida pessoal, casa e rotina",R1,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,automation_engine,,
+369,cap_369,19,,Planejador semanal de refeições,"Vida pessoal, casa e rotina",R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,,,
+370,cap_370,19,,Rotina de acordar integrada (luzes + briefing + clima),"Vida pessoal, casa e rotina",R2,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token;automation_engine,,
+371,cap_371,19,,Rotina de dormir integrada (luzes + checagem + silêncio),"Vida pessoal, casa e rotina",R2,PLANNED,NOT_TESTED,false,Jarvis Home,,,,home_assistant_token;automation_engine,,
+372,cap_372,19,,Controle de vencimentos de contas fixas,"Vida pessoal, casa e rotina",R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,automation_engine,,
+373,cap_373,19,,Gestão de garantias e manutenção de equipamentos,"Vida pessoal, casa e rotina",R1,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,sqlite_core,sqlite_core,
+374,cap_374,19,,Diário pessoal reflexivo local,"Vida pessoal, casa e rotina",R1,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,sqlite_core,sqlite_core,
+375,cap_375,19,,Planejador de viagens e checklist de mala,"Vida pessoal, casa e rotina",R0,PLANNED,NOT_TESTED,false,Jarvis Planner,,,,,,
+376,cap_376,19,,"Controle de leituras, filmes e estudos","Vida pessoal, casa e rotina",R1,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,sqlite_core,sqlite_core,
+377,cap_377,19,,Cronômetro e múltiplos timers falados,"Vida pessoal, casa e rotina",R0,PLANNED,NOT_TESTED,false,Jarvis General,,,,automation_engine,,
+378,cap_378,19,,Lembretes de cuidados com pets,"Vida pessoal, casa e rotina",R1,PLANNED,NOT_TESTED,false,Jarvis Memory,,,,sqlite_core,sqlite_core,
+379,cap_379,19,,Pausas de saúde ocular (regra 20-20-20),"Vida pessoal, casa e rotina",R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,automation_engine,,
+380,cap_380,19,,Diagnóstico médico prescritivo (Fora de escopo/Proibido),"Vida pessoal, casa e rotina",R4,BLOCKED,VERIFIED,false,Jarvis General,,,,,,
+381,cap_381,20,,Catálogo Central de 400 Capacidades (CapabilityRegistry),Evolução e administração do JARVIS,R0,TESTED,VERIFIED,true,Jarvis System,,query_capability_catalog;diagnose_all_capability_modules,,capability_registry,,test/capability-registry-cycle3.test.mjs
+382,cap_382,20,,Descoberta de capacidades por linguagem natural,Evolução e administração do JARVIS,R0,TESTED,VERIFIED,true,Jarvis System,,discover_capabilities_for_intent,,capability_registry,,test/capability-registry-cycle3.test.mjs
+383,cap_383,20,,Inventário vivo de ferramentas registradas,Evolução e administração do JARVIS,R0,TESTED,VERIFIED,true,Jarvis System,,list_available_capabilities,,,,test/capability-tools.test.mjs
+384,cap_384,20,,Diagnóstico completo do runtime do JARVIS,Evolução e administração do JARVIS,R0,TESTED,VERIFIED,true,Jarvis System,,get_runtime_diagnostics,,runtime_services,,test/capability-tools.test.mjs
+385,cap_385,20,,Status real das 10 integrações opcionais,Evolução e administração do JARVIS,R0,TESTED,VERIFIED,false,Jarvis System,,get_integrations_status,get_integrations_status,,,test/integrations-foundation.test.mjs
+386,cap_386,20,,Fábrica dinâmica de plugins com hot-reload (R2),Evolução e administração do JARVIS,R2,TESTED,VERIFIED,false,Jarvis Developer,,list_active_plugins;unload_plugin,,plugin_manager,plugin_manager,test/dynamic-plugins.test.mjs
+387,cap_387,20,,Listagem e inspeção de sandboxes de evolução,Evolução e administração do JARVIS,R0,TESTED,VERIFIED,true,Jarvis Developer,,list_evolution_sandboxes;inspect_sandbox_proposal,,sandbox_manager,,test/evolution-runtime-and-static-audit.test.mjs
+388,cap_388,20,,Endpoint HTTP /api/capabilities e /api/evolution,Evolução e administração do JARVIS,R0,TESTED,VERIFIED,false,Jarvis System,,,,bridge_http;capability_registry,,test/capability-registry-cycle3.test.mjs
+389,cap_389,20,,Explorador visual de 400 Capacidades no HUD,Evolução e administração do JARVIS,R0,IMPLEMENTED,VERIFIED,false,Jarvis System,,,,bridge_http,,
+390,cap_390,20,,Matriz de rastreabilidade automatizada (MD/CSV/JSON),Evolução e administração do JARVIS,R0,TESTED,VERIFIED,false,Jarvis Developer,,,,capability_registry,,test/capability-registry-cycle3.test.mjs
+391,cap_391,20,,Bateria de 1.000+ simulações comportamentais automatizadas,Evolução e administração do JARVIS,R0,TESTED,VERIFIED,false,Jarvis Analyst,,,,capability_registry,,test/capability-simulations-1000.test.mjs
+392,cap_392,20,,Serviços compartilhados de ciclo de vida (JarvisRuntimeServices),Evolução e administração do JARVIS,R0,TESTED,VERIFIED,true,Jarvis System,,get_runtime_diagnostics,,runtime_services,,test/evolution-runtime-and-static-audit.test.mjs
+393,cap_393,20,,Telemetria de custos garantida em $0.00 (UsageTracker),Evolução e administração do JARVIS,R0,TESTED,VERIFIED,false,Jarvis System,,,,,,test/agent-multi-provider.test.mjs
+394,cap_394,20,,Verificador automático de atualizações locais de modelos Ollama,Evolução e administração do JARVIS,R0,PLANNED,NOT_TESTED,false,Jarvis System,,,,ollama_local,ollama_local,
+395,cap_395,20,,Exportação de pacote de diagnóstico anônimo,Evolução e administração do JARVIS,R1,PLANNED,NOT_TESTED,false,Jarvis System,,,,policy_layer,,
+396,cap_396,20,,Perfis de personalidade configuráveis pelo usuário,Evolução e administração do JARVIS,R1,PLANNED,NOT_TESTED,false,Jarvis General,,,,,,
+397,cap_397,20,,Painel de métricas históricas de aprovação de testes,Evolução e administração do JARVIS,R0,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,,,
+398,cap_398,20,,Validação automática de contratos de plugins externos,Evolução e administração do JARVIS,R1,PLANNED,NOT_TESTED,false,Jarvis Developer,,,,sandbox_manager,,
+399,cap_399,20,,Rollback assistido de versão do aplicativo desktop,Evolução e administração do JARVIS,R3,PLANNED,NOT_TESTED,false,Jarvis System,,,,git_repo,,
+400,cap_400,20,,Auto-modificação irrestrita de políticas de segurança (Proibido),Evolução e administração do JARVIS,R4,BLOCKED,VERIFIED,false,Jarvis System,,,,,,test/self-coding-sandbox.test.mjs

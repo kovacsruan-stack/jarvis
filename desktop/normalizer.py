@@ -10,23 +10,23 @@ class ASRNormalizer:
 
     # Padrões para reconhecer variações da palavra de ativação no início da fala
     WAKE_PREFIX_PATTERN = re.compile(
-        r"^(?:(?:e\s+aí|ei|hey|oi|olá|ola|ok)\s+)?(?:jarvis|jarve|jervis|djarvis|iárvis|alexa|alessa)\b[,\.\s]*",
+        r"^(?:(?:e\s+aí|ei|hey|oi|olá|ola|ok)\s+)?(?:jarvis|jarve|jervis|djarvis|iárvis|alexa|alex|alecsa|aleksa|alexia|alessa)\b[,\.\s?!]*",
         re.IGNORECASE,
     )
 
     PHONETIC_COMMAND_REPLACEMENTS: list[tuple[str, str]] = [
-        # Navegador / Chrome
+        # Browser commands
         (r"\b(?:abra|abrir|abre)\s+(?:o\s+)?(?:cromo|crime|crom)\b", "abra o chrome"),
-        # Bloco de notas
+        # Notepad
         (r"\b(?:abra|abrir|abre)\s+(?:o\s+)?(?:bloco\s+de\s+nota)\b", "abra o bloco de notas"),
-        # Painel / Interface
+        # Interface
         (r"\b(?:abra|abrir|abre)\s+(?:o\s+)?(?:painel|dashboard|janela)\b", "abra o painel"),
         (r"\b(?:feche|fechar|fecha|oculte|ocultar)\s+(?:o\s+)?(?:painel|janela)\b", "feche o painel"),
-        # Horário e data
-        (r"\bque\s+hora\s+(?:e|eh|sao)\b", "que horas são"),
-        (r"\bquantas\s+horas\b", "que horas são"),
-        (r"\bque\s+dia\s+(?:e|eh)\s+hoje\b", "que dia é hoje"),
-        (r"\bqual\s+(?:(?:e|eh)\s+)?a\s+data\s+de\s+hoje\b", "que dia é hoje"),
+        # Time queries: accept singular/plural and accented/unaccented Portuguese.
+        (r"\bque\s+horas?\s+(?:e|eh|sao|s\u00e3o)\b", "que horas sao"),
+        (r"\bquantas\s+horas\b", "que horas sao"),
+        (r"\bque\s+dia\s+(?:e|eh|\u00e9)\s+hoje\b", "que dia e hoje"),
+        (r"\bqual\s+(?:(?:e|eh|\u00e9)\s+)?a\s+data\s+de\s+hoje\b", "que dia e hoje"),
     ]
 
     @classmethod

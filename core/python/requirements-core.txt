@@ -7,3 +7,6 @@ psutil>=5.9
 
 # Home Assistant token access through the current Windows user's Credential Manager:
 pywin32==312; platform_system == "Windows"
+
+# Home Assistant real-time discovery and state-change events (WebSocket API).
+websockets>=14,<16

@@ -25,7 +25,7 @@ test('Renderer uses only the local bridge and never embeds provider credentials'
   assert.match(bridge, /from ['"]\.\/brain-types['"]/)
   assert.doesNotMatch(config, /VITE_ANTHROPIC_API_KEY|VITE_ELEVENLABS_API_KEY|MCP_SERVERS/)
   assert.doesNotMatch(tts, /api\.elevenlabs\.com|xi-api-key|env\.elevenKey/)
-  assert.match(tts, /\$\{BRIDGE_HTTP_URL\}\/tts/)
+  assert.match(tts, /BRIDGE_HTTP_URL\s*\+\s*["']\/tts\/local["']/)
   assert.doesNotMatch(capabilities, /env\.elevenKey|BACKEND !==/)
   assert.doesNotMatch(app, /env\.anthropicKey/)
   assert.equal(packageJson.dependencies['@anthropic-ai/sdk'], undefined)
@@ -39,7 +39,7 @@ test('Built renderer bundle contains no direct provider-key markers when dist ex
   try {
     files = await fs.readdir(distAssets)
   } catch {
-    t.skip('Build de produção ainda não foi gerado.')
+    t.skip('Build de produÃ§Ã£o ainda nÃ£o foi gerado.')
     return
   }
 

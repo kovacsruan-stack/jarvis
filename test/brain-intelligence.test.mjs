@@ -52,9 +52,10 @@ test('TaskRouter seleciona modelo local geral para conhecimento e raciocínio', 
   }
 })
 
-test('TaskRouter mantém preferência por modelo gratuito quando solicitado', () => {
+test('TaskRouter mantém roteamento local mesmo quando o usuário pede modelo gratuito', () => {
   const selection = selectModelForTask(TASK_TYPES.REASONING, { preferLocal: false })
-  assert.equal(selection.preferredProvider, 'openrouter')
+  assert.equal(selection.preferredProvider, 'ollama')
+  assert.equal(selection.preferredModel, 'qwen3:1.7b')
 })
 
 const validMathCases = [

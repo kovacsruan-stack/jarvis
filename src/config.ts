@@ -36,7 +36,22 @@ function flag(name: string, raw: unknown, fallback: boolean): boolean {
 /** The desktop renderer is bridge-only; provider SDKs and credentials stay in Node. */
 export const BACKEND = 'bridge' as const
 
-export const BRIDGE_WS_URL = str(import.meta.env.VITE_BRIDGE_URL) ?? 'ws://localhost:8787'
+function resolveDefaultBridgeWsUrl(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams(window.location.search)
+      const portRaw = Number(params.get('bridgePort'))
+      if (Number.isInteger(portRaw) && portRaw >= 8787 && portRaw <= 8799) {
+        return `ws://127.0.0.1:${portRaw}`
+      }
+    } catch {
+      // Fall back to default IPv4 loopback
+    }
+  }
+  return 'ws://127.0.0.1:8787'
+}
+
+export const BRIDGE_WS_URL = str(import.meta.env.VITE_BRIDGE_URL) ?? resolveDefaultBridgeWsUrl()
 export const BRIDGE_HTTP_URL = BRIDGE_WS_URL.replace(/^ws/, 'http')
 
 export const USE_ELEVENLABS = flag(
@@ -45,11 +60,11 @@ export const USE_ELEVENLABS = flag(
   false,
 )
 
-export const TTS_ENGINE: 'kokoro' | 'system' = choice(
+export const TTS_ENGINE: 'kokoro' | 'piper' | 'system' = choice(
   'VITE_TTS_ENGINE',
   import.meta.env.VITE_TTS_ENGINE,
-  ['kokoro', 'system'] as const,
-  'system',
+  ['kokoro', 'piper', 'system'] as const,
+  'piper',
 )
 
 export const KOKORO_VOICE = choice(
@@ -57,6 +72,13 @@ export const KOKORO_VOICE = choice(
   import.meta.env.VITE_KOKORO_VOICE,
   ['bm_george', 'bm_fable', 'bm_lewis', 'bm_daniel'] as const,
   'bm_george',
+)
+
+export const PIPER_VOICE: 'faber' | 'dii' = choice(
+  'VITE_PIPER_VOICE',
+  import.meta.env.VITE_PIPER_VOICE,
+  ['faber', 'dii'] as const,
+  'faber',
 )
 
 /** Picovoice's browser SDK requires its app-scoped AccessKey for offline wake-word detection. */

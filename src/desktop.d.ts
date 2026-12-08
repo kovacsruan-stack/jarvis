@@ -15,6 +15,7 @@ declare global {
         active: boolean;
         lastEvent: ({ event: string; [key: string]: unknown }) | null;
       }>;
+      reportVoiceStage(stage: string, details?: { event?: string; correlationId?: string; textLength?: number }): void;
       onVoiceEvent(callback: (event: { event: string; [key: string]: unknown }) => void): () => void;
     };
   }

@@ -1,7 +1,7 @@
 /**
  * GroqCloud Provider for JARVIS Main.
  *
- * Uses Groq's high-speed inference engine with free models like llama-3.3-70b-versatile.
+ * Uses Groq's high-speed inference engine with the account-verified free-tier model qwen/qwen3.8-27b.
  * Strictly free-tier, authenticates via Windows Credential Manager.
  */
 

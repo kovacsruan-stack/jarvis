@@ -1,29 +1,36 @@
 {
-  "engine": {
-    "wake_detector": "vosk",
-    "wake_word": "jarvis",
-    "whisper_model_path": "models/faster-whisper-small",
-    "vosk_model_path": "models/vosk-model-small-pt-0.3",
-    "compute_type": "int8",
-    "device": "cpu",
-    "cpu_threads": 4
-  },
-  "clap": {
-    "enabled": true,
-    "min_peak": 0.055,
-    "peak_over_floor": 7.0,
-    "quiet_before": 0.16,
-    "decay_to": 0.35,
-    "decay_ms": 130,
-    "cooldown_ms": 1200
-  },
-  "listening": {
-    "silence_timeout_ms": 850,
-    "max_utterance_sec": 12.0,
-    "vad_threshold": 0.005,
-    "sample_rate": 16000
-  },
-  "audio": {
-    "manual_device_index": null
-  }
+    "engine": {
+        "wake_detector": "hybrid",
+        "wake_word": "both",
+        "wake_word_sensitivity": 0.35,
+        "wake_word_cooldown_ms": 1800,
+        "openwakeword_threshold": 0.78,
+        "openwakeword_model_path": null,
+        "whisper_model_path": "D:\\GitHub\\jarvis-main\\jarvis-main\\models\\hf-cache\\models--Systran--faster-whisper-base\\snapshots\\ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+        "vosk_model_path": "models/vosk-model-small-pt-0.3",
+        "compute_type": "int8",
+        "device": "cpu",
+        "cpu_threads": 4
+    },
+    "clap": {
+        "enabled": false,
+        "min_peak": 0.055,
+        "peak_over_floor": 7.0,
+        "quiet_before": 0.16,
+        "decay_to": 0.35,
+        "decay_ms": 130,
+        "cooldown_ms": 1200
+    },
+    "listening": {
+        "barge_in_energy_enabled": false,
+        "silence_timeout_ms": 750,
+        "max_utterance_sec": 10.0,
+        "vad_threshold": 0.005,
+        "sample_rate": 16000,
+        "barge_in_enabled": false,
+        "follow_up_enabled": false
+    },
+    "audio": {
+        "manual_device_index": null
+    }
 }

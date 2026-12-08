@@ -1,5 +1,8 @@
 // bridge/agent/task_router.mjs
-// Roteador inteligente por intenção, capacidade e tipo de tarefa
+// Roteador inteligente por intenção, capacidade, complexidade (OpenJarvis) e tipo de tarefa
+
+import { analyzeQueryComplexity } from './learning/complexity_and_hybrid_router.mjs';
+export { analyzeQueryComplexity };
 
 export const TASK_TYPES = Object.freeze({
   CODING: 'CODING',
@@ -64,27 +67,48 @@ export function detectTaskType(text = '', history = []) {
  * @returns {{ preferredProvider: string, preferredModel: string, fallbackModel: string }}
  */
 export function selectModelForTask(taskType, options = {}) {
-  const preferLocal = options.preferLocal ?? true;
+  // O roteamento externo exige autorização explícita no ProviderRouter; nunca é inferido desta preferência.
+  const query = typeof options.query === 'string' ? options.query : '';
+  const history = Array.isArray(options.history) ? options.history : [];
+  const privacySensitive = Boolean(options.privacySensitive);
 
-  switch (taskType) {
-    case TASK_TYPES.CODING:
-      return {
-        preferredProvider: preferLocal ? 'ollama' : 'openrouter',
-        preferredModel: 'qwen2.5-coder:3b',
-        fallbackModel: 'qwen3:1.7b',
-        taskType,
-      };
+  const preferredModel = taskType === TASK_TYPES.CODING ? 'qwen2.5-coder:3b' : 'qwen3:1.7b';
+  const fallbackModel = taskType === TASK_TYPES.CODING ? 'qwen3:1.7b' : 'qwen2.5-coder:3b';
+  const complexity = analyzeQueryComplexity(query, history, {
+    targetModel: preferredModel,
+    privacySensitive,
+  });
 
-    case TASK_TYPES.FINANCIAL:
-    case TASK_TYPES.REASONING:
-    case TASK_TYPES.CASUAL:
-    case TASK_TYPES.GENERAL:
-    default:
-      return {
-        preferredProvider: preferLocal ? 'ollama' : 'openrouter',
-        preferredModel: 'qwen3:1.7b',
-        fallbackModel: 'qwen2.5-coder:3b',
-        taskType,
-      };
+  return {
+    preferredProvider: 'ollama',
+    preferredModel,
+    fallbackModel,
+    taskType,
+    complexityScore: complexity.score,
+    complexityTier: complexity.tier,
+    suggestedMaxTokens: complexity.suggestedMaxTokens,
+    hybridParadigm: complexity.hybridParadigm,
+  };
+}
+
+
+const SPECIALIST_MODEL_ROUTES = Object.freeze({
+  'Jarvis Developer': Object.freeze({ provider: 'ollama', model: 'qwen2.5-coder:3b' }),
+  'Jarvis Analyst': Object.freeze({ provider: 'ollama', model: 'qwen3:1.7b' }),
+  'Jarvis Planner': Object.freeze({ provider: 'ollama', model: 'qwen3:1.7b' }),
+  'Jarvis General': Object.freeze({ provider: 'ollama', model: 'qwen3:1.7b' }),
+  'Jarvis Gemma': Object.freeze({ provider: 'ollama', model: 'gemma4:e2b' }),
+  'Jarvis System': Object.freeze({ provider: 'ollama', model: 'qwen3:1.7b' }),
+  'Jarvis Memory': Object.freeze({ provider: 'ollama', model: 'qwen3:1.7b' }),
+  'Jarvis Home': Object.freeze({ provider: 'ollama', model: 'qwen3:1.7b' }),
+});
+
+/** Selects an independent model lane for each specialist without enabling paid providers. */
+export function selectModelForSpecialist(agentName, options = {}) {
+  const route = SPECIALIST_MODEL_ROUTES[String(agentName || '').trim()];
+  if (!route) return Object.freeze({ provider: 'ollama', model: 'qwen3:1.7b' });
+  if (options.forceLocal === true && route.provider !== 'ollama') {
+    return Object.freeze({ provider: 'ollama', model: 'qwen3:1.7b' });
   }
+  return route;
 }

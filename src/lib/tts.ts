@@ -1,4 +1,4 @@
-import { USE_ELEVENLABS, TTS_ENGINE, KOKORO_VOICE, BRIDGE_HTTP_URL } from '../config'
+import { USE_ELEVENLABS, TTS_ENGINE, KOKORO_VOICE, PIPER_VOICE, BRIDGE_HTTP_URL } from '../config'
 import * as kokoro from './kokoro'
 import { caps } from './capabilities'
 
@@ -55,7 +55,7 @@ const ECHO_TAIL_MS = 1800
  * indistinguishable. This tells them apart at a glance.
  */
 export const diag = {
-  engine: 'system' as 'system' | 'kokoro' | 'elevenlabs',
+  engine: 'system' as 'system' | 'kokoro' | 'piper' | 'elevenlabs',
   /** Utterances handed to an engine — the OS voice or an audio element. */
   spoken: 0,
   /**
@@ -94,8 +94,6 @@ if (typeof window !== 'undefined') {
  * through the same dead path. After the first real failure everything routes to
  * the bridge's speech proxy instead, which holds an ElevenLabs key already.
  */
-let nativeBroken = false
-
 let speakingAt = 0
 
 /** When the current sentence started, or 0 if nothing is being spoken. The
@@ -202,35 +200,38 @@ function score(v: SpeechSynthesisVoice): number {
 const USABLE = 40
 
 /** Best-first list of usable voices — also what the voice picker cycles. */
-export function candidateVoices(): SpeechSynthesisVoice[] {
+export function candidateVoices(language: 'pt' | 'en' = 'pt'): SpeechSynthesisVoice[] {
+  const prefix = language === 'en' ? /^en(?:[-_]|$)/i : /^pt(?:[-_]|$)/i
   return speechSynthesis
     .getVoices()
-    .filter((v) => /^pt(?:[-_]|$)/i.test(v.lang))
+    .filter((v) => prefix.test(v.lang))
     .map((v) => ({ v, s: score(v) }))
-    .filter((x) => x.s >= USABLE)
+    .filter((x) => language === 'en' ? x.s >= 40 : x.s >= USABLE)
     .sort((a, b) => b.s - a.s)
     .map((x) => x.v)
 }
 
 let cachedVoice: SpeechSynthesisVoice | null | undefined
+let cachedEnglishVoice: SpeechSynthesisVoice | null | undefined
 
-function pickVoice(): SpeechSynthesisVoice | null {
-  if (cachedVoice !== undefined) return cachedVoice
+function pickVoice(language: 'pt' | 'en' = 'pt'): SpeechSynthesisVoice | null {
+  if (language === 'pt' && cachedVoice !== undefined) return cachedVoice
+  if (language === 'en' && cachedEnglishVoice !== undefined) return cachedEnglishVoice
   const all = speechSynthesis.getVoices()
-  if (!all.length) return null // not loaded yet — try again next utterance
+  if (!all.length) return null
 
-  // Honour an explicit choice made with the voice picker. A saved name that no
-  // longer resolves is dropped rather than left to resurrect itself silently
-  // if that voice is ever reinstalled.
-  const saved = localStorage.getItem(VOICE_PREF_KEY)
+  const prefix = language === 'en' ? /^en(?:[-_]|$)/i : /^pt(?:[-_]|$)/i
+  const saved = language === 'pt' ? localStorage.getItem(VOICE_PREF_KEY) : null
   if (saved) {
-    const hit = all.find((v) => v.name === saved && /^pt(?:[-_]|$)/i.test(v.lang))
+    const hit = all.find((v) => v.name === saved && prefix.test(v.lang))
     if (hit) return (cachedVoice = hit)
     localStorage.removeItem(VOICE_PREF_KEY)
   }
 
-  cachedVoice = candidateVoices()[0] ?? all.find((v) => /^pt(?:[-_]|$)/i.test(v.lang)) ?? null
-  return cachedVoice
+  const selected = candidateVoices(language)[0] ?? all.find((v) => prefix.test(v.lang)) ?? null
+  if (language === 'en') cachedEnglishVoice = selected
+  else cachedVoice = selected
+  return selected
 }
 
 /** What the HUD should show. Reports the engine actually in use rather than
@@ -238,6 +239,7 @@ function pickVoice(): SpeechSynthesisVoice | null {
  *  quietly replaced. */
 export function currentVoiceName(): string {
   if (USE_ELEVENLABS || caps().tts) return 'ElevenLabs'
+  if (TTS_ENGINE === 'piper') return `Piper · pt-BR (${PIPER_VOICE})`
   if (TTS_ENGINE === 'kokoro' && !kokoro.isUnavailable()) {
     return KOKORO_VOICE.replace(/^bm_/, '')
   }
@@ -261,6 +263,7 @@ export function cycleVoice(): string {
 if (typeof speechSynthesis !== 'undefined') {
   speechSynthesis.addEventListener('voiceschanged', () => {
     cachedVoice = undefined
+    cachedEnglishVoice = undefined
     pickVoice()
   })
   pickVoice()
@@ -364,30 +367,14 @@ export function createSpeaker(): Speaker {
     void pump()
   }
 
-  /** null means "no audio pipeline, use the system voice directly". */
-  function synthesise(text: string): Promise<string | null> | null {
-    // Prefer the ElevenLabs voice whenever the bridge reports it is available —
-    // for a demo the timbre is worth the round trip, and this is what makes the
-    // premium path automatic with no flag to set. It falls back to the browser
-    // voice on any failure, so a student without a key still hears him speak.
-    // `nativeBroken` latches on once the system voice has proved unusable.
-    if (USE_ELEVENLABS || caps().tts || nativeBroken) {
-      // Recorded at the moment the tier is chosen rather than only when the
-      // native voice latches over. Without this the panel reported 'system'
-      // for a session that had spoken every one of its sentences through
-      // ElevenLabs, which makes the one field naming the engine useless
-      // exactly when you are trying to work out which engine is at fault.
-      diag.engine = 'elevenlabs'
-      return fetchCloudAudio(text).catch(() => null)
-    }
-    if (TTS_ENGINE === 'kokoro' && !kokoro.isUnavailable()) {
-      diag.engine = 'kokoro'
-      return kokoro.speak(text).catch(() => null)
-    }
-    diag.engine = 'system'
-    return null
+  /** Local Brazilian Portuguese speech only. */
+  function synthesise(text: string): Promise<string | null> {
+    diag.engine = 'piper'
+    return fetchLocalPiperAudio(text).catch((error) => {
+      console.error('[jarvis] Piper pt-BR indisponível; fala cancelada sem fallback de idioma.', error)
+      return null
+    })
   }
-
   /** Start generating an item's audio if it hasn't begun. */
   const prime = (item: Item | undefined) => {
     if (item && item.audio === undefined) item.audio = synthesise(item.text)
@@ -422,157 +409,14 @@ export function createSpeaker(): Speaker {
     try {
       const url = item.audio ? await item.audio : null
       if (cancelled) return
-      // A failed generation is not a failed turn — drop to the system voice.
+      // Portuguese-only policy: never fall back to browser, OS or cloud speech.
       if (url) {
         await playUrl(url, item.text)
         return
-      }
-
-      const spoke = await speakNative(item.text)
-      if (spoke || cancelled) return
-
-      // The OS voice produced no sound. That is not recoverable by retrying it,
-      // so latch it off and rescue this sentence through the bridge's speech
-      // proxy — which already holds an ElevenLabs key borrowed from the MCP
-      // config. Losing the better timbre is a far smaller failure than a
-      // assistant that answers in silence.
-      if (!nativeBroken) {
-        nativeBroken = true
-        diag.nativeBroken = true
-        diag.engine = 'elevenlabs'
-        console.warn('[jarvis] system voice is not producing sound — using the bridge speech proxy from here on')
-      }
-      const rescue = await fetchCloudAudio(item.text).catch(() => null)
-      if (rescue && !cancelled) {
-        diag.rescued++
-        await playUrl(rescue, item.text)
-      }
-    } finally {
+      }    } finally {
       if (speaking === item.text) setSpeaking('')
     }
   }
-
-  const speakNative = (text: string) =>
-    new Promise<boolean>((resolve) => {
-      // Chrome's speechSynthesis wedges after cancel().
-      //
-      // This is the single most likely reason a whole session goes silent. The
-      // engine is a global singleton, `cancel()` can leave its queue in a state
-      // where every subsequent speak() is accepted and then never spoken — no
-      // error, no events, just silence for the rest of the page's life. Barge-in
-      // calls cancel() constantly now that the microphone stays open, so what
-      // used to be a rare quirk became the common case.
-      //
-      // resume() is the documented un-wedge. It is a no-op when nothing is
-      // paused, so it is safe to fire before every utterance.
-      speechSynthesis.resume()
-
-      const u = new SpeechSynthesisUtterance(text)
-      const voice = pickVoice()
-      if (voice) u.voice = voice
-      u.lang = voice?.lang ?? 'pt-BR'
-      // Deliberate, and deliberately invariant — the character's pace does not
-      // change with stakes, and that steadiness is most of the effect. This
-      // lands around 130 wpm, below the median for film dialogue.
-      u.rate = 0.92
-      // Mid-baritone, and *not* pushed lower for gravitas. The voice is
-      // clarity-weighted rather than chest-weighted; dropping it further reads
-      // as a film-trailer voiceover, which is the wrong character entirely.
-      u.pitch = 0.95
-
-      // speechSynthesis exposes no amplitude, so drive the reactor from a
-      // synthetic envelope. It only has to look like speech, not match it.
-      let raf = 0
-      let t = 0
-      const tick = () => {
-        t += 0.08
-        outLevel =
-          0.35 +
-          Math.abs(Math.sin(t * 2.1)) * 0.3 +
-          Math.abs(Math.sin(t * 5.7)) * 0.2
-        raf = requestAnimationFrame(tick)
-      }
-      tick()
-
-      let done = false
-      let started = false
-      let watchdog: ReturnType<typeof setTimeout> | null = null
-      let keepalive: ReturnType<typeof setInterval> | null = null
-
-      const finish = () => {
-        if (done) return
-        done = true
-        nativeInFlight = false
-        if (watchdog) clearTimeout(watchdog)
-        if (keepalive) clearInterval(keepalive)
-        cancelAnimationFrame(raf)
-        // Held rather than zeroed, so the orb doesn't collapse in the gap
-        // between two sentences of the same answer.
-        outLevel = 0.12
-        // The whole point of the boolean: `true` only if sound actually began.
-        resolve(started)
-      }
-
-      u.onstart = () => {
-        started = true
-        diag.started++
-        diag.lastError = ''
-        if (watchdog) clearTimeout(watchdog)
-        // Chrome stops speaking after roughly fifteen seconds unless the engine
-        // is nudged. A pause/resume pair is the standard keepalive and is
-        // inaudible; without it long answers cut off mid-sentence.
-        keepalive = setInterval(() => {
-          if (done) return
-          speechSynthesis.pause()
-          speechSynthesis.resume()
-        }, 5000)
-      }
-      u.onend = finish
-      // Swallowing this was a mistake. When the OS voice fails there is no
-      // other signal at all — no exception, no silence you can detect from
-      // code — so an unlogged onerror turns a broken voice into an unexplained
-      // quiet app, which is exactly the bug that took three attempts to find.
-      u.onerror = (e) => {
-        const code = String((e as SpeechSynthesisErrorEvent).error ?? 'unknown')
-        diag.lastError = code
-        // 'interrupted' and 'canceled' are us, cancelling deliberately on a
-        // barge-in. Everything else means the engine could not speak.
-        if (code !== 'interrupted' && code !== 'canceled') {
-          diag.failures++
-          console.error(`[jarvis] speech failed (${code}) on voice "${u.voice?.name ?? 'default'}"`)
-        }
-        finish()
-      }
-
-      // If `start` never arrives the engine has swallowed the utterance, and
-      // nothing else will ever tell us — no error fires. Un-wedge and try once
-      // more; if that also goes nowhere, resolve rather than hang, because a
-      // silent sentence is recoverable and a stuck queue is not.
-      watchdog = setTimeout(() => {
-        if (done || started) return
-        console.warn('[jarvis] speech did not start — un-wedging the engine')
-        speechSynthesis.cancel()
-        speechSynthesis.resume()
-        try {
-          speechSynthesis.speak(u)
-        } catch {
-          finish()
-          return
-        }
-        watchdog = setTimeout(() => {
-          if (done || started) return
-          console.error('[jarvis] speech engine is not responding — switching to the cloud voice')
-          diag.failures++
-          diag.lastError = diag.lastError || 'no-start'
-          finish()
-        }, 1500)
-      }, 700)
-      diag.spoken++
-      diag.lastText = text.slice(0, 60)
-      diag.voice = u.voice?.name ?? 'default'
-      nativeInFlight = true
-      speechSynthesis.speak(u)
-    })
 
   const playUrl = (url: string, text: string) =>
     new Promise<void>((resolve) => {
@@ -584,7 +428,11 @@ export function createSpeaker(): Speaker {
       // see the onplaying handler below.
       diag.spoken++
       diag.lastText = text.slice(0, 60)
-      diag.voice = diag.engine === 'kokoro' ? KOKORO_VOICE : 'ElevenLabs'
+      diag.voice = diag.engine === 'kokoro'
+        ? KOKORO_VOICE
+        : diag.engine === 'piper'
+          ? `Piper pt_BR-${PIPER_VOICE}-medium`
+          : 'ElevenLabs'
 
       let read: (() => number) | null = null
       const ctx = outputContext()
@@ -729,18 +577,17 @@ export function createSpeaker(): Speaker {
   }
 }
 
-/** Provider credentials stay in the local bridge; the renderer never sends API keys. */
-async function fetchCloudAudio(text: string): Promise<string | null> {
+/** Local Piper TTS: the renderer talks only to the loopback Bridge, never to a provider. */
+async function fetchLocalPiperAudio(text: string): Promise<string | null> {
   try {
-    const response = await fetch(`${BRIDGE_HTTP_URL}/tts`, {
+    const response = await fetch(BRIDGE_HTTP_URL + '/tts/local', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text }),
-      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({ text, voice: PIPER_VOICE }),
+      signal: AbortSignal.timeout(25_000),
     })
     if (!response.ok) return null
-    const contentType = response.headers.get('content-type') || ''
-    if (!contentType.startsWith('audio/')) return null
+    if (!(response.headers.get('content-type') || '').startsWith('audio/wav')) return null
     return URL.createObjectURL(await response.blob())
   } catch {
     return null

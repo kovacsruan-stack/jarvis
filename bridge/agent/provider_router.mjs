@@ -8,15 +8,19 @@ const MODEL_SPECIFIC_TIMEOUTS = Object.freeze({
   'qwen2.5-coder:3b': 60_000,
   'qwen3:1.7b': 35_000,
   'openrouter/free': 20_000,
-  'gemini-3.8-flash': 15_000,
-  'llama-3.3-70b-versatile': 15_000,
+  'gemini-3.1-flash-lite': 20_000,
+  'qwen/qwen3.8-27b': 20_000,
+  'gpt-6-luna': 30_000,
 });
+
+const EXTERNAL_FREE_PROVIDERS = new Set(['gemini', 'groq', 'openrouter']);
 
 const PROVIDER_DEFAULT_TIMEOUTS = Object.freeze({
   ollama: 35_000,
   openrouter: 20_000,
   gemini: 15_000,
   groq: 15_000,
+  openai: 30_000,
 });
 
 export class ProviderRouter {
@@ -24,7 +28,7 @@ export class ProviderRouter {
     this.circuitBreaker = options.circuitBreaker || new CircuitBreaker();
     this.usageTracker = options.usageTracker || usageTracker;
     this.providers = new Map();
-    this.fallbackOrder = options.fallbackOrder || ['gemini', 'openrouter', 'ollama'];
+    this.fallbackOrder = options.fallbackOrder || ['ollama'];
     this.customTimeouts = options.timeouts || {};
     this.explicitFirstChunkTimeoutMs = options.firstChunkTimeoutMs;
     this.firstChunkTimeoutMs = Number.isInteger(options.firstChunkTimeoutMs) && options.firstChunkTimeoutMs >= 25
@@ -86,9 +90,27 @@ export class ProviderRouter {
         isAvail = false;
       }
 
+      let modelAllowed = false;
+      try {
+        if (typeof provider.assertModelAllowed === 'function') provider.assertModelAllowed(provider.defaultModel);
+        else assertFreeOnly(name, provider.defaultModel);
+        modelAllowed = true;
+      } catch {
+        modelAllowed = false;
+      }
+
+      let configured = Boolean(isAvail);
+      try {
+        if (typeof provider.isConfigured === 'function') configured = Boolean(await provider.isConfigured());
+      } catch {
+        configured = false;
+      }
+
       status[name] = {
         name,
-        available: Boolean(isAvail),
+        configured,
+        modelAllowed,
+        available: Boolean(isAvail && modelAllowed),
         defaultModel: provider.defaultModel,
         circuitState: circuit.state,
         failures: circuit.failures,
@@ -107,9 +129,27 @@ export class ProviderRouter {
     const status = {};
     for (const [name, provider] of this.providers.entries()) {
       const circuit = this.circuitBreaker.getState(name);
+      let modelAllowed = false;
+      try {
+        if (typeof provider.assertModelAllowed === 'function') provider.assertModelAllowed(provider.defaultModel);
+        else assertFreeOnly(name, provider.defaultModel);
+        modelAllowed = true;
+      } catch {
+        modelAllowed = false;
+      }
+
+      let configured = true;
+      try {
+        if (typeof provider.isConfigured === 'function') configured = Boolean(provider.isConfigured());
+      } catch {
+        configured = false;
+      }
+
       status[name] = {
         name,
-        available: circuit.state !== 'OPEN',
+        configured,
+        modelAllowed,
+        available: circuit.state !== 'OPEN' && modelAllowed,
         defaultModel: provider.defaultModel,
         circuitState: circuit.state,
         failures: circuit.failures,
@@ -131,7 +171,14 @@ export class ProviderRouter {
         ? params.excludeProviders.filter((name) => typeof name === 'string')
         : [],
     );
-    let candidateOrder = this.fallbackOrder.filter((name) => !excludedProviders.has(name));
+    const allowExternalProviders = params.allowExternalProviders === true;
+    const candidatePool = allowExternalProviders
+      ? [...new Set([...this.fallbackOrder, ...EXTERNAL_FREE_PROVIDERS])]
+      : this.fallbackOrder;
+    let candidateOrder = candidatePool.filter((name) =>
+      !excludedProviders.has(name)
+      && (name === 'ollama' || (allowExternalProviders && EXTERNAL_FREE_PROVIDERS.has(name))),
+    );
 
     if (preferredProvider && !excludedProviders.has(preferredProvider) && candidateOrder.includes(preferredProvider)) {
       candidateOrder = [
@@ -177,7 +224,11 @@ export class ProviderRouter {
         : provider.defaultModel;
 
       try {
-        assertFreeOnly(providerName, targetModel);
+        if (typeof provider.assertModelAllowed === 'function') {
+          provider.assertModelAllowed(targetModel);
+        } else {
+          assertFreeOnly(providerName, targetModel);
+        }
       } catch (policyError) {
         console.error('[ProviderRouter] Modelo bloqueado pela política gratuita: ' + providerName + '/' + targetModel);
         lastError = policyError;

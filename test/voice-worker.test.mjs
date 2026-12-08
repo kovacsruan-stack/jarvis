@@ -28,6 +28,7 @@ class VoiceWorkerClient {
 
     this.process.stdout.setEncoding('utf8');
     this.stdoutBuffer = '';
+    this.eventQueue = [];
     this.pendingResolvers = [];
 
     this.process.stdout.on('data', (chunk) => {
@@ -42,6 +43,8 @@ class VoiceWorkerClient {
           if (this.pendingResolvers.length > 0) {
             const resolver = this.pendingResolvers.shift();
             resolver(parsed);
+          } else {
+            this.eventQueue.push(parsed);
           }
         } catch {
           // Ignora linhas não-JSON
@@ -51,15 +54,22 @@ class VoiceWorkerClient {
   }
 
   readNextEvent(timeoutMs = 6000) {
+    if (this.eventQueue.length > 0) {
+      return Promise.resolve(this.eventQueue.shift());
+    }
     return new Promise((resolve, reject) => {
+      let resolver;
       const timer = setTimeout(() => {
+        const idx = this.pendingResolvers.indexOf(resolver);
+        if (idx >= 0) this.pendingResolvers.splice(idx, 1);
         reject(new Error(`Timeout aguardando evento do voice worker (${timeoutMs}ms)`));
       }, timeoutMs);
 
-      this.pendingResolvers.push((event) => {
+      resolver = (event) => {
         clearTimeout(timer);
         resolve(event);
-      });
+      };
+      this.pendingResolvers.push(resolver);
     });
   }
 
@@ -105,7 +115,7 @@ test('Motor de Voz Local — voice_worker.py', async (t) => {
 
     assert.equal(readyEvent.event, 'ready');
     assert.ok(typeof readyEvent.device === 'string');
-    assert.ok(['vosk', 'openwakeword', 'energy_fallback'].includes(readyEvent.wake_detector));
+    assert.ok(['vosk', 'openwakeword', 'hybrid_vosk_openwakeword', 'energy_fallback'].includes(readyEvent.wake_detector));
     assert.equal(readyEvent.has_whisper, true);
     assert.equal(readyEvent.initial_mode, 'waking');
     assert.equal(typeof readyEvent.audio_active, 'boolean');

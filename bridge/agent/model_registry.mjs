@@ -5,9 +5,8 @@
 export const FREE_ONLY_MODE = true;
 
 export const APPROVED_FREE_MODELS = Object.freeze({
-  gemini: Object.freeze(['gemini-3.8-flash']),
-  // No currently verified free production model is active for this account.
-  groq: Object.freeze([]),
+  gemini: Object.freeze(['gemini-3.1-flash-lite']),
+  groq: Object.freeze(['qwen/qwen3.8-27b']),
   openrouter: Object.freeze(['openrouter/free']),
   ollama: Object.freeze(['qwen3:1.7b', 'qwen2.5-coder:3b', 'gemma4:e2b']),
 });
@@ -15,8 +14,8 @@ export const APPROVED_FREE_MODELS = Object.freeze({
 export const FREE_MODELS = APPROVED_FREE_MODELS;
 
 export const DEFAULT_FREE_MODELS = Object.freeze({
-  gemini: 'gemini-3.8-flash',
-  groq: 'llama-3.3-70b-versatile',
+  gemini: 'gemini-3.1-flash-lite',
+  groq: 'qwen/qwen3.8-27b',
   openrouter: 'openrouter/free',
   ollama: 'qwen3:1.7b',
 });

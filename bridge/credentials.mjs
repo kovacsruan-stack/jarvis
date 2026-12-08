@@ -5,16 +5,17 @@
  *   - JARVIS/AI/GEMINI_API_KEY
  *   - JARVIS/AI/GROQ_API_KEY
  *   - JARVIS/AI/OPENROUTER_API_KEY
+ *   - JARVIS/AI/OPENAI_API_KEY
  *
  * GUARANTEES:
  * 1. Kept strictly in memory — never written to disk, .env or configs.
  * 2. Never logged, never printed to console.
  * 3. Never sent to the frontend React application.
- * 4. Only the 3 authorized free-tier providers are supported.
+ * 4. Provider identifiers are allowlisted; OpenAI requires explicit paid opt-in.
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,17 +23,39 @@ const CREDENTIAL_TARGETS = Object.freeze({
   gemini: 'JARVIS/AI/GEMINI_API_KEY',
   groq: 'JARVIS/AI/GROQ_API_KEY',
   openrouter: 'JARVIS/AI/OPENROUTER_API_KEY',
+  openai: 'JARVIS/AI/OPENAI_API_KEY',
   actual: 'JARVIS/FINANCE/ACTUAL_SERVER_PASSWORD',
   firefly: 'JARVIS/FINANCE/FIREFLY_TOKEN',
   composio: 'JARVIS/SAAS/COMPOSIO_API_KEY',
   mem0: 'JARVIS/MEMORY/MEM0_API_KEY',
+  home_assistant: 'JARVIS/HOME_ASSISTANT/LONG_LIVED_ACCESS_TOKEN',
 });
 
 // In-memory cache for the lifetime of this process
 const memoryCache = new Map();
-
+const ALLOWED_PROVIDERS = Object.freeze(Object.keys(CREDENTIAL_TARGETS).filter((name) => ['gemini', 'groq', 'openrouter', 'openai'].includes(name)));
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const PYTHON_PATH = join(ROOT, 'core', 'python', '.runtime', 'python', 'python.exe');
+const SHARED_ENV_PATH = process.env.JARVIS_SHARED_AI_ENV_PATH
+  || join(ROOT, '..', '..', 'treinador-ruan-business', '.env');
+
+function readSharedEnvValue(name) {
+  const fromProcess = process.env[name];
+  if (typeof fromProcess === 'string' && fromProcess.trim()) return fromProcess.trim();
+  try {
+    if (!existsSync(SHARED_ENV_PATH)) return null;
+    const line = readFileSync(SHARED_ENV_PATH, 'utf8').split(/\r?\n/).find((entry) => {
+      const normalized = entry.trim().replace(/^export\s+/, '');
+      return normalized.startsWith(name + '=');
+    });
+    if (!line) return null;
+    const raw = line.trim().replace(/^export\s+/, '').slice(name.length + 1).trim();
+    const value = raw.replace(/^(['"])(.*)\1$/, '$2').trim();
+    return value || null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Retrieves the secret from Windows Credential Manager into memory.
@@ -136,10 +159,14 @@ if ($val) { [Console]::Out.Write($val) }
     }
   }
 
-  if (secret) {
-    memoryCache.set(p, secret);
+  // Fallback to the already-protected, git-ignored Ruan Business .env.
+  // The value is held only in this process memory and is never logged.
+  if (!secret) {
+    const envName = ({ gemini: 'GEMINI_API_KEY', groq: 'GROQ_API_KEY', openrouter: 'OPENROUTER_API_KEY', openai: 'OPENAI_API_KEY' })[p];
+    if (envName) secret = readSharedEnvValue(envName);
   }
 
+  if (secret) memoryCache.set(p, secret);
   return secret;
 }
 
@@ -150,6 +177,22 @@ export function hasCredential(provider) {
   return Boolean(getCredential(provider));
 }
 
+function readHomeAssistantBaseUrl() {
+  const fromEnv = process.env.HOME_ASSISTANT_URL;
+  if (typeof fromEnv === 'string' && fromEnv.trim()) return fromEnv.trim();
+  const configPath = join(ROOT, 'core', 'python', 'config', 'home_assistant.json');
+  try {
+    if (!existsSync(configPath)) return '';
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    if (parsed && parsed.enabled !== false && typeof parsed.base_url === 'string' && parsed.base_url.trim()) {
+      return parsed.base_url.trim();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Returns all available stored credentials in memory for the multi-provider brain.
  */
@@ -158,6 +201,10 @@ export function getStoredCredentials() {
     geminiKey: getCredential('gemini') || '',
     groqKey: getCredential('groq') || '',
     openrouterKey: getCredential('openrouter') || '',
+    openaiKey: getCredential('openai') || '',
+    openaiModel: readSharedEnvValue('OPENAI_MODEL') || 'gpt-6-luna',
+    homeAssistantUrl: readHomeAssistantBaseUrl(),
+    homeAssistantToken: getCredential('home_assistant') || '',
   };
 }
 

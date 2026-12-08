@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import sounddevice as sd
@@ -91,120 +91,123 @@ def list_input_devices() -> list[dict[str, Any]]:
                     "default_samplerate": int(dev.get("default_samplerate", 16000)),
                     "low_latency": float(dev.get("default_low_input_latency", 0.02)),
                 })
-    except Exception as e:
+    except (OSError, RuntimeError, TypeError, ValueError, sd.PortAudioError) as e:
         LOGGER.warning("Erro ao consultar dispositivos de áudio: %s", e)
     return devices
 
 
-def select_best_input_device(manual_index: int | None = None) -> AudioDeviceConfig:
-    """Seleciona o microfone padrão do Windows ou o indicado manualmente por manual_index."""
-    devices = list_input_devices()
-    if not devices:
-        # Fallback de emergência caso nenhum hardware esteja conectado
-        return AudioDeviceConfig(
-            index=-1,
-            name="Microfone Virtual Fallback",
-            hostapi_name="Virtual",
-            sample_rate=16000,
-            channels=1,
-            low_latency_sec=0.02
-        )
-
-    if manual_index is not None:
-        for d in devices:
-            if d["index"] == manual_index:
-                return AudioDeviceConfig(
-                    index=d["index"],
-                    name=d["name"],
-                    hostapi_name=d["hostapi"],
-                    sample_rate=int(d["default_samplerate"]),
-                    channels=min(int(d["channels"]), 2),
-                    low_latency_sec=float(d["low_latency"])
-                )
-
-    # 1. Preferência por WASAPI nativo no Windows (baixa latência de 3ms, 48kHz, sem distorção MME)
+def _build_device_config(device_index: int) -> AudioDeviceConfig | None:
     try:
+        device = sd.query_devices(device_index, "input")
+        if int(device.get("max_input_channels", 0)) <= 0:
+            return None
         hostapis = sd.query_hostapis()
-        for h in hostapis:
-            if "wasapi" in str(h.get("name", "")).lower():
-                wasapi_def = h.get("default_input_device", -1)
-                if wasapi_def >= 0:
-                    for d in devices:
-                        if d["index"] == wasapi_def:
-                            LOGGER.info(
-                                "[VOICE] device_selected: index=%d, name=%s, hostapi=%s, rate=%d",
-                                d["index"],
-                                d["name"],
-                                d["hostapi"],
-                                int(d["default_samplerate"]),
-                            )
-                            return AudioDeviceConfig(
-                                index=d["index"],
-                                name=d["name"],
-                                hostapi_name=d["hostapi"],
-                                sample_rate=int(d["default_samplerate"]),
-                                channels=min(int(d["channels"]), 2),
-                                low_latency_sec=float(d["low_latency"]),
-                            )
-    except Exception as e:
-        LOGGER.debug("Erro ao consultar host API WASAPI: %s", e)
+        hostapi_index = int(device.get("hostapi", -1))
+        hostapi_name = (
+            str(hostapis[hostapi_index].get("name", "Default"))
+            if 0 <= hostapi_index < len(hostapis)
+            else "Default"
+        )
+        return AudioDeviceConfig(
+            index=int(device_index),
+            name=str(device.get("name", "Microfone do Windows")),
+            hostapi_name=hostapi_name,
+            sample_rate=int(device.get("default_samplerate", 16000)),
+            channels=max(1, min(int(device.get("max_input_channels", 1)), 2)),
+            low_latency_sec=float(device.get("default_low_input_latency", 0.02)),
+        )
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, IndexError, sd.PortAudioError):
+        return None
 
-    # 2. Tenta obter o microfone padrão do sistema
-    try:
-        default_in = sd.default.device[0]
-        if default_in >= 0:
-            for d in devices:
-                if d["index"] == default_in:
-                    LOGGER.info(
-                        "[VOICE] device_selected: index=%d, name=%s, hostapi=%s, rate=%d",
-                        d["index"],
-                        d["name"],
-                        d["hostapi"],
-                        int(d["default_samplerate"]),
-                    )
-                    return AudioDeviceConfig(
-                        index=d["index"],
-                        name=d["name"],
-                        hostapi_name=d["hostapi"],
-                        sample_rate=int(d["default_samplerate"]),
-                        channels=min(int(d["channels"]), 2),
-                        low_latency_sec=float(d["low_latency"])
-                    )
-    except Exception:
-        pass
 
-    # 3. Fallback para o primeiro dispositivo com WASAPI ou primeira entrada
-    for d in devices:
-        if "wasapi" in d["hostapi"].lower():
+def select_best_input_device(manual_index: int | None = None) -> AudioDeviceConfig:
+    """Seleciona o microfone manual (se informado) ou o endpoint WASAPI compartilhado equivalente ao padrão do Windows."""
+    if isinstance(manual_index, int) and manual_index >= 0:
+        manual_cfg = _build_device_config(manual_index)
+        if manual_cfg is not None:
             LOGGER.info(
-                "[VOICE] device_selected: index=%d, name=%s, hostapi=%s, rate=%d",
-                d["index"],
-                d["name"],
-                d["hostapi"],
-                int(d["default_samplerate"]),
+                "[VOICE] manual_input_selected: index=%d, name=%s, hostapi=%s, rate=%d",
+                manual_cfg.index,
+                manual_cfg.name,
+                manual_cfg.hostapi_name,
+                manual_cfg.sample_rate,
             )
-            return AudioDeviceConfig(
-                index=d["index"],
-                name=d["name"],
-                hostapi_name=d["hostapi"],
-                sample_rate=int(d["default_samplerate"]),
-                channels=min(int(d["channels"]), 2),
-                low_latency_sec=float(d["low_latency"])
-            )
+            return manual_cfg
 
-    first = devices[0]
-    LOGGER.info(
-        "[VOICE] device_selected: index=%d, name=%s, hostapi=%s, rate=%d",
-        first["index"],
-        first["name"],
-        first["hostapi"],
-        int(first["default_samplerate"]),
-    )
+    try:
+        default_device = sd.default.device
+        default_input = int(default_device[0]) if default_device is not None else -1
+    except (TypeError, ValueError, IndexError, AttributeError) as exc:
+        LOGGER.warning("Não foi possível consultar o microfone padrão do sistema: %s", exc)
+        default_input = -1
+
+    default_cfg = _build_device_config(default_input) if default_input >= 0 else None
+
+    all_inputs = list_input_devices()
+    if default_cfg is not None:
+        base_prefix = default_cfg.name[:24].strip().casefold()
+        for dev in all_inputs:
+            host = str(dev.get("hostapi", ""))
+            dev_name = str(dev.get("name", "")).strip().casefold()
+            if "WASAPI" in host.upper() and base_prefix and dev_name.startswith(base_prefix):
+                wasapi_cfg = _build_device_config(int(dev["index"]))
+                if wasapi_cfg is not None:
+                    LOGGER.info(
+                        "[VOICE] wasapi_default_input_selected: index=%d, name=%s, hostapi=%s, rate=%d",
+                        wasapi_cfg.index,
+                        wasapi_cfg.name,
+                        wasapi_cfg.hostapi_name,
+                        wasapi_cfg.sample_rate,
+                    )
+                    return wasapi_cfg
+
+        LOGGER.info(
+            "[VOICE] default_input_selected: index=%d, name=%s, hostapi=%s, rate=%d",
+            default_cfg.index,
+            default_cfg.name,
+            default_cfg.hostapi_name,
+            default_cfg.sample_rate,
+        )
+        return default_cfg
+
+    for preferred_api in ("WASAPI", "DirectSound", "MME", ""):
+        for dev in all_inputs:
+            if preferred_api and preferred_api.lower() not in str(dev.get("hostapi", "")).lower():
+                continue
+            fallback_cfg = _build_device_config(int(dev["index"]))
+            if fallback_cfg is not None:
+                return fallback_cfg
+
+    LOGGER.error("O Windows não informou nenhum microfone válido.")
     return AudioDeviceConfig(
-        index=first["index"],
-        name=first["name"],
-        hostapi_name=first["hostapi"],
-        sample_rate=int(first["default_samplerate"]),
-        channels=min(int(first["channels"]), 2),
-        low_latency_sec=float(first["low_latency"])
+        index=-1,
+        name="Microfone padrão indisponível",
+        hostapi_name="Default",
+        sample_rate=16000,
+        channels=1,
+        low_latency_sec=0.02,
     )
+
+
+def list_fallback_input_configs(primary: AudioDeviceConfig) -> list[AudioDeviceConfig]:
+    """Retorna lista ordenada de endpoints alternativos para o mesmo microfone ou sistema."""
+    candidates: list[AudioDeviceConfig] = []
+    seen = {primary.index}
+    base_prefix = primary.name[:20].strip().casefold()
+    all_inputs = list_input_devices()
+
+    def _rank(dev: dict[str, Any]) -> tuple[int, float]:
+        host = str(dev.get("hostapi", "")).upper()
+        same_mic = 0 if (base_prefix and str(dev.get("name", "")).strip().casefold().startswith(base_prefix)) else 1
+        api_rank = 0 if "WASAPI" in host else 1 if "DIRECTSOUND" in host else 2 if "WDM" in host else 3
+        return (same_mic * 10 + api_rank, float(dev.get("low_latency", 0.05)))
+
+    for dev in sorted(all_inputs, key=_rank):
+        idx = int(dev["index"])
+        if idx in seen:
+            continue
+        cfg = _build_device_config(idx)
+        if cfg is not None:
+            seen.add(idx)
+            candidates.append(cfg)
+    return candidates

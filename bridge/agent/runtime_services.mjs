@@ -12,6 +12,23 @@ import os from 'node:os'
 import path from 'node:path'
 import { SelfCodingSandboxManager } from './self_coding/sandbox_manager.mjs'
 import { ProactiveScheduler } from './scheduler/proactive_scheduler.mjs'
+import { ExecutionPolicyLayer } from './security/execution_policy.mjs'
+import { AdaptiveLearningEngine } from './learning/adaptive_learning.mjs'
+import { AutonomyEngine } from './autonomy/autonomy_engine.mjs'
+import { PersistentAutomationEngine } from './scheduler/automation_engine.mjs'
+import { JarvisSkillsEngine, DialogSessionManager } from './skills/skills_engine.mjs'
+import { AudioFocusManager, DialogUXStateAggregator, LocalDeviceRegistry } from './skills/audio_focus_and_devices.mjs'
+import { registerBuiltinModularSkills } from './skills/builtin_skills.mjs'
+import { CapabilityRegistry } from './capabilities/capability_registry.mjs'
+import { CapabilityExecutor } from './capabilities/capability_executor.mjs'
+import { populateCapabilityRegistry } from './capabilities/catalog_400.mjs'
+import { HomeAssistantAdapter } from '../integrations/home_assistant_adapter.mjs'
+import { ConversationalIntelligence } from './skills/conversational_intelligence.mjs'
+import { MultimodalPresentationEngine } from './multimodal/presentation_engine.mjs'
+import { PlannerEngine } from './autonomy/planner_engine.mjs'
+import { HybridKnowledgeStore } from './knowledge/hybrid_knowledge_store.mjs'
+import { IntelligencePerWattTelemetry } from './telemetry/ipw_telemetry.mjs'
+import { MorningDigestService, registerMorningDigestSkill } from './autonomy/morning_digest.mjs'
 
 const MAX_RECENT_ALERTS = 25
 const SANDBOX_TTL_MS = 24 * 60 * 60 * 1000
@@ -39,12 +56,94 @@ export class JarvisRuntimeServices {
       sandboxBaseDir: this.sandboxBaseDir,
     })
 
+    const dataRoot = path.join(this.projectRoot, 'data')
+    this.policyLayer = new ExecutionPolicyLayer({
+      auditDir: path.join(dataRoot, 'audit'),
+      rollbackDir: path.join(dataRoot, 'rollback'),
+    })
+    this.learningEngine = new AdaptiveLearningEngine({
+      storageDir: path.join(dataRoot, 'learning'),
+    })
+    this.audioFocus = new AudioFocusManager()
+    this.dialogState = new DialogUXStateAggregator()
+    this.deviceRegistry = new LocalDeviceRegistry()
+
+    this.capabilityRegistry = new CapabilityRegistry()
+    populateCapabilityRegistry(this.capabilityRegistry)
+    this.capabilityExecutor = new CapabilityExecutor({
+      registry: this.capabilityRegistry,
+      policyLayer: this.policyLayer,
+    })
+    this.homeAssistantAdapter = new HomeAssistantAdapter({
+      policyLayer: this.policyLayer,
+      deviceRegistry: this.deviceRegistry,
+    })
+    this.conversationalIntelligence = new ConversationalIntelligence()
+    this.presentationEngine = new MultimodalPresentationEngine()
+    this.knowledgeStore = new HybridKnowledgeStore({
+      storageDir: path.join(dataRoot, 'knowledge'),
+    })
+    this.ipwTelemetry = new IntelligencePerWattTelemetry()
+    this.plannerEngine = new PlannerEngine({
+      capabilityRegistry: this.capabilityRegistry,
+      policyLayer: this.policyLayer,
+      homeAssistantAdapter: this.homeAssistantAdapter,
+      presentationEngine: this.presentationEngine,
+    })
+    this.morningDigest = new MorningDigestService({
+      homeAssistantAdapter: this.homeAssistantAdapter,
+      plannerEngine: this.plannerEngine,
+      ipwTelemetry: this.ipwTelemetry,
+      presentationEngine: this.presentationEngine,
+      learningEngine: this.learningEngine,
+    })
+
     this.scheduler = new ProactiveScheduler({
       tickIntervalMs,
       alertCooldownMs,
       hardwareManager,
       onAlert: (alert) => this._handleAlert(alert),
       onMaintenance: (info) => this._handleMaintenance(info),
+    })
+
+    this.autonomyEngine = new AutonomyEngine({
+      storageDir: path.join(dataRoot, 'autonomy'),
+      policyLayer: this.policyLayer,
+      learningEngine: this.learningEngine,
+      hardwareManager,
+      capabilityRegistry: this.capabilityRegistry,
+      onNotification: (alert) => this._handleAlert(alert),
+    })
+
+    this.automationEngine = new PersistentAutomationEngine({
+      storageDir: path.join(dataRoot, 'scheduler'),
+      scheduler: this.scheduler,
+      hardwareManager,
+      onNotification: (alert) => this._handleAlert(alert),
+    })
+
+    this.skillsEngine = new JarvisSkillsEngine({
+      sessionManager: new DialogSessionManager({ storageDir: path.join(dataRoot, 'sessions') }),
+      policyLayer: this.policyLayer,
+      audioFocus: this.audioFocus,
+      dialogState: this.dialogState,
+      capabilityRegistry: this.capabilityRegistry,
+      conversationalIntelligence: this.conversationalIntelligence,
+    })
+    registerBuiltinModularSkills(this.skillsEngine, {
+      deviceRegistry: this.deviceRegistry,
+      automationEngine: this.automationEngine,
+      learningEngine: this.learningEngine,
+    })
+    registerMorningDigestSkill(this.skillsEngine, this.morningDigest)
+
+    this.scheduler.registerJob('adaptive_memory_consolidation', {
+      name: 'Consolidação periódica da memória adaptativa',
+      intervalMs: 12 * 60 * 60 * 1000,
+      runOnStart: false,
+      handler: async () => {
+        await this.learningEngine.consolidate()
+      },
     })
 
     this.scheduler.registerJob('sandbox_ttl_cleanup', {
@@ -166,6 +265,24 @@ export class JarvisRuntimeServices {
         activeCount: pluginMap.size,
         items: [...pluginMap.values()],
       },
+      autonomy: {
+        tasksCount: this.autonomyEngine.tasks.size,
+        recentAuditsCount: this.policyLayer.recentAuditEntries.length,
+      },
+      skills: {
+        registeredCount: this.skillsEngine.skills.size,
+      },
+      devices: {
+        discoveredCount: this.deviceRegistry.endpoints.size,
+      },
+      capabilities: this.capabilityRegistry.getSummary(),
+      homeAssistant: {
+        configured: this.homeAssistantAdapter.isConfigured(),
+        supportedDomainsCount: this.homeAssistantAdapter.getSupportedDomains().length,
+        websocketConnected: this.homeAssistantAdapter.wsClient.connected,
+      },
+      dialogState: this.dialogState.getSnapshot().state,
+      audioFocus: this.audioFocus.getSnapshot(),
       recentAlerts: this.recentAlerts.slice(-10),
       generatedAt: new Date().toISOString(),
     }

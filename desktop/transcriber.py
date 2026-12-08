@@ -61,17 +61,17 @@ class TranscriptionResult:
     duration_sec: float
     inference_time_ms: int
     is_speech_detected: bool
+    detected_language: str = "unknown"
 
 
 class LocalTranscriber:
     """Transcritor Faster-Whisper com pós-processamento e extração de comandos."""
 
+    # Idioma fixo: o JARVIS opera exclusivamente em português brasileiro.
     DEFAULT_PROMPT = (
-        "JARVIS, assistente de inteligência artificial de elite. "
-        "Hey Jarvis, Olá Jarvis, Ei Jarvis, Jarvis. "
-        "Comandos: que horas são, que dia é hoje, abra o painel, feche o painel, "
-        "pesquise sobre, qual a previsão do tempo, como você está. "
-        "Transcreva com máxima precisão em português do Brasil sem inventar palavras."
+        "JARVIS, Jarvis, Alexa. Assistente pessoal em portugues brasileiro. "
+        "Comandos comuns: que horas sao, abra o Google Chrome, abra a calculadora, "
+        "abra o bloco de notas, abrir arquivos. Transcreva somente em portugues brasileiro."
     )
 
     def __init__(
@@ -89,7 +89,7 @@ class LocalTranscriber:
             str(p),
             device=device,
             compute_type=compute_type,
-            cpu_threads=max(1, min(cpu_threads, 4)),
+            cpu_threads=max(1, min(cpu_threads, 8)),
         )
         self._vad_options = VadOptions(threshold=0.25, min_speech_duration_ms=140)
         self._normalizer = ASRNormalizer()
@@ -120,7 +120,7 @@ class LocalTranscriber:
             return TranscriptionResult("", "", False, "", dur_sec, inference_ms, False)
 
         # 4. Decodificação Faster-Whisper
-        segments, _ = self._model.transcribe(
+        segments, transcription_info = self._model.transcribe(
             speech_audio,
             language="pt",
             initial_prompt=self.DEFAULT_PROMPT,
@@ -147,10 +147,11 @@ class LocalTranscriber:
 
         return TranscriptionResult(
             text=normalized,
-            command=command if command else normalized,
+            command=command if has_wake else normalized,
             has_wake_word=has_wake,
             raw_text=raw_text,
             duration_sec=dur_sec,
             inference_time_ms=inference_ms,
             is_speech_detected=True,
+            detected_language=str(getattr(transcription_info, "language", "unknown") or "unknown"),
         )

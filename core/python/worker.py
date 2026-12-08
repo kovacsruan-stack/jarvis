@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ from jarvis.application.execution_manager import ExecutionManager
 from jarvis.application.orchestrator import ApplicationOrchestrator
 from jarvis.intelligence.intent.classifier import IntentClassifier
 from jarvis.home_assistant import HomeAssistantClient, HomeAssistantError
+from jarvis.home_assistant_websocket import HomeAssistantWebSocketClient
 from jarvis.memory.database import VALID_WORKSPACES, MemoryManager
 from jarvis.memory.service import MemoryService
 from jarvis.planning.plan_models import PlanDefinition, TaskDefinition
@@ -85,14 +87,14 @@ memory = MemoryService(manager=manager, default_workspace=DEFAULT_WORKSPACE)
 privacy_policy = PrivacyPolicy()
 
 
-def initialize_home_assistant() -> tuple[HomeAssistantClient | None, dict[str, Any]]:
+def initialize_home_assistant() -> tuple[HomeAssistantClient | None, HomeAssistantWebSocketClient | None, dict[str, Any]]:
     if not HOME_ASSISTANT_CONFIG_PATH.is_file():
-        return None, {"enabled": False, "configured": False, "reason": "CONFIG_NOT_FOUND"}
+        return None, None, {"enabled": False, "configured": False, "reason": "CONFIG_NOT_FOUND"}
     try:
         config = json.loads(HOME_ASSISTANT_CONFIG_PATH.read_text(encoding="utf-8"))
         enabled = bool(config.get("enabled", False))
         if not enabled:
-            return None, {"enabled": False, "configured": False, "reason": "DISABLED"}
+            return None, None, {"enabled": False, "configured": False, "reason": "DISABLED"}
         base_url = config.get("base_url")
         if not isinstance(base_url, str) or not base_url.strip():
             raise ValueError("home_assistant.base_url inválida.")
@@ -101,6 +103,7 @@ def initialize_home_assistant() -> tuple[HomeAssistantClient | None, dict[str, A
         credential_store = WindowsCredentialStore()
         token = credential_store.get_home_assistant_token()
         client = HomeAssistantClient(base_url=base_url, token=token, timeout_seconds=timeout)
+        websocket_client = HomeAssistantWebSocketClient(base_url=base_url, token=token, timeout_seconds=timeout)
         metadata = {
             "enabled": True,
             "configured": client.is_configured,
@@ -108,13 +111,13 @@ def initialize_home_assistant() -> tuple[HomeAssistantClient | None, dict[str, A
         }
         if not client.is_configured:
             metadata["reason"] = "CREDENTIAL_MISSING"
-        return client, metadata
+        return client, websocket_client, metadata
     except (OSError, ValueError, TypeError, json.JSONDecodeError, CredentialStoreError) as exc:
         LOGGER.warning("Home Assistant indisponível na inicialização (%s).", type(exc).__name__)
-        return None, {"enabled": True, "configured": False, "reason": "INITIALIZATION_FAILED"}
+        return None, None, {"enabled": True, "configured": False, "reason": "INITIALIZATION_FAILED"}
 
 
-home_assistant_client, home_assistant_metadata = initialize_home_assistant()
+home_assistant_client, home_assistant_ws_client, home_assistant_metadata = initialize_home_assistant()
 registry = SkillRegistry()
 registry.register(SystemInfoSkill(tool_executor))
 registry.register(OpenAppSkill(tool_executor))
@@ -182,6 +185,7 @@ def home_assistant_status() -> dict[str, Any]:
         "enabled": bool(home_assistant_metadata.get("enabled")),
         "configured": bool(home_assistant_metadata.get("configured")),
         "reachable": False,
+        "websocket_configured": bool(home_assistant_ws_client and home_assistant_ws_client.is_configured),
     }
     if not status["enabled"] or home_assistant_client is None:
         status["reason"] = home_assistant_metadata.get("reason", "NOT_CONFIGURED")
@@ -233,6 +237,26 @@ def home_assistant_entities(args: dict[str, Any]) -> dict[str, Any]:
         return {"success": True, "count": len(items), "items": items}
     except (HomeAssistantError, ValueError, TypeError) as exc:
         return {"success": False, "error": str(exc), "items": []}
+
+
+def home_assistant_websocket_discover(_args: dict[str, Any]) -> dict[str, Any]:
+    if home_assistant_ws_client is None or not home_assistant_ws_client.is_configured:
+        return {
+            "success": False,
+            "error": "HOME_ASSISTANT_NOT_CONFIGURED",
+            "entities": [],
+            "services": {},
+        }
+    try:
+        result = asyncio.run(home_assistant_ws_client.discover())
+        return {"success": True, **result}
+    except HomeAssistantError as exc:
+        return {
+            "success": False,
+            "error": str(exc),
+            "entities": [],
+            "services": {},
+        }
 
 
 def home_assistant_entity_state(args: dict[str, Any]) -> dict[str, Any]:
@@ -745,6 +769,8 @@ def dispatch(action: str, args: dict[str, Any]) -> dict[str, Any]:
         return home_assistant_status()
     if action == "home_assistant_entities":
         return home_assistant_entities(args)
+    if action == "home_assistant_websocket_discover":
+        return home_assistant_websocket_discover(args)
     if action == "home_assistant_entity_state":
         return home_assistant_entity_state(args)
     if action == "home_assistant_control":

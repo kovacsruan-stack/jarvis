@@ -42,7 +42,11 @@ def find_vosk_model() -> str | None:
 DEFAULT_CONFIG: dict[str, Any] = {
     "engine": {
         "wake_detector": "vosk",  # "vosk", "openwakeword", "energy_fallback"
-        "wake_word": "jarvis",
+        "wake_word": "both",  # "alexa", "jarvis", "both", ou palavra personalizada
+        "wake_word_sensitivity": 0.75,
+        "wake_word_cooldown_ms": 1200,
+        "openwakeword_threshold": 0.50,
+        "openwakeword_model_path": None,
         "whisper_model_path": find_whisper_model() or "models/faster-whisper-small",
         "vosk_model_path": find_vosk_model() or "models/vosk-model-small-pt-0.3",
         "compute_type": "int8",
@@ -59,8 +63,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "cooldown_ms": 1200,
     },
     "listening": {
-        "silence_timeout_ms": 800,
-        "max_utterance_sec": 12.0,
+        "barge_in_energy_enabled": False,
+        "silence_timeout_ms": 1000,
+        "max_utterance_sec": 20.0,
         "vad_threshold": 0.28,
         "sample_rate": 16000,
     },
@@ -77,7 +82,7 @@ def _resolve_model_paths(config: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(engine, dict):
         return config
 
-    for key in ("whisper_model_path", "vosk_model_path"):
+    for key in ("whisper_model_path", "vosk_model_path", "openwakeword_model_path"):
         value = engine.get(key)
         if not isinstance(value, str) or not value.strip():
             continue
@@ -103,7 +108,7 @@ def load_voice_config(path: Path | str | None = None) -> dict[str, Any]:
                     else:
                         config[key] = value
                 return _resolve_model_paths(config)
-        except Exception as e:
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             LOGGER.warning("Erro ao ler %s, usando configuração padrão: %s", cfg_path, e)
 
     return _resolve_model_paths(deepcopy(DEFAULT_CONFIG))
@@ -115,5 +120,5 @@ def save_voice_config(config: dict[str, Any], path: Path | str | None = None) ->
     try:
         with open(cfg_path, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         LOGGER.warning("Não foi possível salvar %s: %s", cfg_path, e)

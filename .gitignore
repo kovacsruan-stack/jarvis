@@ -66,3 +66,10 @@ config/integrations.local.json
 
 # Mem0 local service configuration is private and must not be committed.
 config/mem0.local.json
+
+# Local runtime state, temporary backups, and session data
+/data/
+/_backups/
+/.runtime/
+*.bak
+*.bak-*

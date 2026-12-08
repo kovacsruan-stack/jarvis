@@ -95,7 +95,7 @@ const newId = () =>
 
 /** The same mishearings voice.ts accepts for the wake word — otherwise a turn
  *  that woke him as "travis" gets that word sent on to the model as a question. */
-const NAME = '(?:jarvis|jarvys|jervis|travis|jarviss|java\'s|jarv)'
+const NAME = '(?:alexa|alex|alecsa|aleksa|alexia|alessa|jarvis|jarvys|jervis|travis|jarviss|java\'s|jarv)'
 /** A bare vocative — "Jarvis", "hey jarvis" — with nothing asked. */
 const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}[\\s,.!?]*$`, 'i')
 /** A leading vocative on a real command: "Jarvis, what's the weather". */
@@ -110,14 +110,20 @@ const normalizePanelCommand = (value: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-const isOpenPanelCommand = (value: string) =>
-  /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:que\s+)?(?:(?:abra|abrir|abre|mostre|mostrar|mostra|exiba|exibir|exibe|acesse|acessar|ver|veja|visualizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/.test(
-    normalizePanelCommand(value),
+const isOpenPanelCommand = (value: string) => {
+  const command = normalizePanelCommand(value)
+  return (
+    /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:que\s+)?(?:(?:abra|abrir|abre|mostre|mostrar|mostra|exiba|exibir|exibe|acesse|acessar|ver|veja|visualizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/.test(command) ||
+    /^(?:(?:please|can you|could you|i want you to)\s+)*(?:(?:open|show|display|bring up)\s+)?(?:(?:the|my)\s+)?(?:panel|dashboard|interface|main window|main screen)(?:\s+(?:main|primary|window|screen)){0,2}$/.test(command)
   )
-const isClosePanelCommand = (value: string) =>
-  /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:(?:feche|fecha|fechar|oculte|ocultar|esconda|esconder|minimize|minimizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/.test(
-    normalizePanelCommand(value),
+}
+const isClosePanelCommand = (value: string) => {
+  const command = normalizePanelCommand(value)
+  return (
+    /^(?:(?:por favor|pode|poderia|quero|gostaria de|me)\s+)*(?:(?:feche|fecha|fechar|oculte|ocultar|esconda|esconder|minimize|minimizar)\s+)?(?:(?:o|a|meu|minha)\s+)?(?:painel|dashboard|interface|janela principal|tela principal)(?:\s+(?:principal|do jarvis|do sistema|do pc|do computador)){0,2}$/.test(command) ||
+    /^(?:(?:please|can you|could you|i want you to)\s+)*(?:(?:close|hide|minimize)\s+)?(?:(?:the|my)\s+)?(?:panel|dashboard|interface|main window|main screen)(?:\s+(?:main|primary|window|screen)){0,2}$/.test(command)
   )
+}
 export default function App() {
   const store = useStore
   const phase = useStore((s) => s.phase)
@@ -256,22 +262,24 @@ export default function App() {
     const turnId = newId()
     let started = false
     let filled = false
+    let streamedText = ''
 
     try {
       const { text } = await ask(said, history.current, {
         onText: (delta) => {
           if (stale()) return
+          streamedText += delta
           if (!started) {
             started = true
             console.info('[TTS] response_started')
             store.getState().setPhase('speaking')
-            setHologram('speaking', 'Respondendo')
             // The answer arriving is what ends the tool phase — a timer would
             // clear the readout while a slow tool was still running.
             store.getState().setActiveTool(null)
             music.working(false)
             store.getState().pushTurn({ id: turnId, role: 'jarvis', text: '' })
           }
+          setHologram('speaking', streamedText.slice(-140))
           store.getState().appendToLastTurn(delta)
           spk.push(delta)
         },
@@ -330,8 +338,8 @@ export default function App() {
         // Stay open. Having to say his name again to add one more sentence is
         // the difference between a conversation and a vending machine.
         listen(FOLLOW_UP_MS)
-        setHologram('success', 'Concluído')
-        hideHologramAfter(1100)
+        setHologram('success', (streamedText || 'Concluído').slice(0, 140))
+        hideHologramAfter(2800)
       }
     }
   }
@@ -674,7 +682,7 @@ export default function App() {
     // status bar, rings, suit schematic, reactor power-up — before the live
     // interface takes over. Kept a touch under the boot cue so the music is
     // still rising as the reactor lands.
-    await new Promise((r) => setTimeout(r, 9200)) // boot sequence
+    await new Promise((r) => setTimeout(r, window.jarvisDesktop?.isDesktop && !panelVisible.current ? 300 : 9200)) // boot sequence
     await warming
     store.getState().setConnected(connectedLabels())
 
@@ -734,7 +742,12 @@ export default function App() {
 
     const unsubscribe = desktop.onPanelVisibility((visible) => {
       panelVisible.current = visible
-      if (visible) desktop.hideHologram()
+      if (visible) {
+        desktop.hideHologram()
+        if (useStore.getState().phase === 'dormant') {
+          window.dispatchEvent(new CustomEvent('jarvis:toggle-listen'))
+        }
+      }
     })
 
     return () => {
@@ -747,7 +760,14 @@ export default function App() {
     const desktop = window.jarvisDesktop
     if (!desktop?.isDesktop || !desktop.onVoiceEvent) return
 
+    desktop.reportVoiceStage?.('renderer_listener_registered')
+
     const unsubscribe = desktop.onVoiceEvent((ev) => {
+      desktop.reportVoiceStage?.('event_received_by_renderer', {
+        event: ev.event,
+        correlationId: String(ev.corr_id || ''),
+        textLength: typeof ev.text === 'string' ? ev.text.length : 0,
+      })
       if (ev.event === 'clap_detected') {
         const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
         console.info(`[RENDERER] ${corrId}clap_detected_received`)
@@ -768,21 +788,46 @@ export default function App() {
         store.getState().setCaption('Palavra de ativação reconhecida! Ouvindo...')
         setHologram('listening', 'Ouvindo você')
         listen(AWAIT_SPEECH_MS)
+      } else if (ev.event === 'barge_in') {
+        const corrId = ev.corr_id ? '[' + ev.corr_id + '] ' : ''
+        console.info('[RENDERER] ' + corrId + 'barge_in_received: ' + (ev.reason || 'wake_word'))
+        onSpeechStart()
+        store.getState().setCaption('Interrupção reconhecida. Ouvindo você...')
+        setHologram('listening', 'Ouvindo você')
       } else if (ev.event === 'speech_start') {
         const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
         console.info(`[RENDERER] ${corrId}speech_start_received`)
+        clearIdle()
+        idleTimer.current = setTimeout(goDormant, 22000)
         store.getState().setPhase('listening')
         store.getState().setCaption('Captando sua voz...')
         setHologram('listening', 'Captando sua voz...')
       } else if (ev.event === 'transcribing') {
         const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
         console.info(`[RENDERER] ${corrId}transcribing_received`)
+        clearIdle()
+        idleTimer.current = setTimeout(goDormant, 30000)
         store.getState().setCaption('Transcrevendo áudio...')
         setHologram('processing', 'Transcrevendo áudio...')
+      } else if (ev.event === 'wake_word_only') {
+        console.info('[RENDERER] Wake word isolada; mantendo a janela de comando aberta.')
+        store.getState().setPhase('listening')
+        store.getState().setCaption('Estou ouvindo. Pode falar...')
+        setHologram('listening', 'Pode falar')
+        listen(AWAIT_SPEECH_MS)
+      } else if (ev.event === 'audio_debug') {
+        const rms = Number(ev.rms || 0).toFixed(4)
+        const threshold = Number(ev.threshold || 0).toFixed(4)
+        const seconds = Number(ev.buffer_seconds || 0).toFixed(1)
+        store.getState().setCaption('Microfone ' + String(ev.mode || '') + ': nível ' + rms + ' / limiar ' + threshold + ' · fala ' + (ev.speech_started ? 'detectada' : 'aguardando') + ' · ' + seconds + 's')
       } else if (ev.event === 'transcription_empty') {
         const corrId = ev.corr_id ? `[${ev.corr_id}] ` : ''
         console.info(`[RENDERER] ${corrId}transcription_empty`)
-        store.getState().setCaption('Nenhuma fala detectada.')
+        store.getState().setCaption('Nenhuma fala detectada. Diga "Alexa" ou clique em Falar.')
+        setHologram('standby', 'Nenhuma fala detectada')
+        hideHologramAfter(1800)
+        clearIdle()
+        idleTimer.current = setTimeout(goDormant, 2500)
       } else if (ev.event === 'transcription') {
         const corrId = ev.corr_id ? '[' + ev.corr_id + '] ' : ''
         const text = String(ev.text || ev.raw_text || '').trim()
@@ -790,15 +835,27 @@ export default function App() {
           store.getState().setCaption('Nenhuma fala reconhecida.')
           return
         }
-        console.info('[RENDERER] ' + corrId + 'transcription_displayed: ' + text)
-        store.getState().setCaption(text)
-        if (isClosePanelCommand(text)) {
+        const cleaned = text.replace(LEADING_NAME, '').trim()
+        if (BARE_NAME.test(text) || !cleaned) {
+          console.info('[RENDERER] ' + corrId + 'wake_word_only_after_strip: ' + text)
+          listen(AWAIT_SPEECH_MS)
+          setHologram('listening', 'Pode falar')
+          return
+        }
+        console.info('[RENDERER] ' + corrId + 'transcription_displayed: ' + cleaned)
+        store.getState().setCaption(cleaned)
+        if (isClosePanelCommand(cleaned)) {
           closeDesktopPanel()
-        } else if (isOpenPanelCommand(text)) {
+        } else if (isOpenPanelCommand(cleaned)) {
           openDesktopPanel()
         } else {
-          console.info('[BRAIN] ' + corrId + 'request_sent: ' + text)
-          void respond(text)
+          desktop.reportVoiceStage?.('request_dispatched_to_brain', {
+          event: ev.event,
+          correlationId: String(ev.corr_id || ''),
+          textLength: cleaned.length,
+        })
+        console.info('[BRAIN] ' + corrId + 'request_sent: ' + cleaned)
+          void respond(cleaned)
         }
       } else if (ev.event === 'ready') {
         const readinessIssues = [
@@ -870,7 +927,7 @@ export default function App() {
         : phase === 'dormant'
           ? 'waking'
           : phase === 'thinking' || phase === 'tooling' || phase === 'speaking'
-            ? 'deaf'
+            ? 'speaking'
             : 'listening'
 
     desktop.sendVoiceCommand({ action: 'set_mode', mode: nativeMode })
@@ -1038,11 +1095,25 @@ export default function App() {
         onWake('')
       }
     }
+    const onToggleListen = () => {
+      const p = store.getState().phase
+      if (p === 'offline') void powerOn()
+      else if (p === 'listening') goDormant()
+      else if (p === 'thinking' || p === 'tooling' || p === 'speaking') {
+        onSpeechStart()
+        listen(AWAIT_SPEECH_MS)
+      } else if (p !== 'boot') {
+        onWake('')
+      }
+    }
+
     window.addEventListener('keydown', onKey)
+    window.addEventListener('jarvis:toggle-listen', onToggleListen)
 
     return () => {
       cancelAnimationFrame(raf)
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('jarvis:toggle-listen', onToggleListen)
       clearIdle()
       if (voicePoll.current) clearInterval(voicePoll.current)
       if (hologramHideTimer.current !== null) window.clearTimeout(hologramHideTimer.current)
