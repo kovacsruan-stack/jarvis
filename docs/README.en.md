@@ -86,3 +86,7 @@ Central index for JARVIS architecture, agents, capabilities, integrations, memor
 3. Distinguish implemented, experimental, planned, and externally dependent capabilities.
 4. Keep credentials out of the repository and review tool permissions before enabling writes.
 5. Keep Vibecoding transparent: AI assists implementation, while review, decisions, tests, and accountability remain human responsibilities.
+
+## Contributor and agent instructions
+
+Read the repository-specific [AGENTS.md](../AGENTS.md) before changing code, documentation, or infrastructure. It defines the project scope, validation commands, security boundaries, generated-file policy, and safe structural-change criteria.
