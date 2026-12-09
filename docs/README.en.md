@@ -91,3 +91,8 @@ Central index for JARVIS architecture, agents, capabilities, integrations, memor
 
 Read the repository-specific [AGENTS.md](../AGENTS.md) before changing code, documentation, or infrastructure. It defines the project scope, validation commands, security boundaries, generated-file policy, and safe structural-change criteria.
 - [Repository structure map](REPOSITORY_MAP.md) — directory responsibilities and maintenance guidance.
+
+
+## Root file catalog
+
+- [Root file catalog](ROOT_FILE_CATALOG.md) — purpose of root-level build, dependency, deployment, and security files.

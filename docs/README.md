@@ -94,3 +94,8 @@ Antes de alterar código, documentação ou infraestrutura, leia as [instruçõe
 ## Estrutura do repositório
 
 - [Mapa de diretórios](REPOSITORY_MAP.md) — responsabilidade das pastas, pontos de entrada e cuidados para reorganização.
+
+
+## Configuração da raiz
+
+- [Catálogo dos arquivos da raiz](ROOT_FILE_CATALOG.md) — finalidade dos manifests, configuração de build, desktop e avaliação.
