@@ -449,3 +449,7 @@ resolvidos em runtime; não dependem mais do repositório legado.
 
 O script agendado do Ollama agora aponta para `scripts/ollama-serve.ps1`
 deste repositório, preservando o diretório de modelos Ollama já existente.
+
+## Documentação
+
+Consulte o [índice em português](docs/README.md) ou o [índice em inglês](docs/README.en.md) para navegar por arquitetura, agentes, capacidades, integrações, ferramentas, memória, hardware, pesquisa e evidências de validação.
