@@ -33,8 +33,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Install Python test tools
-        run: python -m pip install pytest ruff
+      - name: Install Python test and runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest ruff -r core/python/requirements-core.txt -r core/python/requirements-voice.txt
       - name: Lint Python (ruff)
         run: python -m ruff check core/python/src/jarvis core/python/tests core/python/worker.py
       - name: Run Python test suite
