@@ -86,3 +86,7 @@
 3. Diferencie recursos implementados, experimentais, planejados e dependentes de serviços externos.
 4. Mantenha credenciais fora do repositório e revise permissões de ferramentas antes de habilitar escrita.
 5. Vibecoding deve ser transparente: IA auxilia implementação, mas revisão, decisões, testes e responsabilidade permanecem humanos.
+
+## Instruções para agentes e colaboradores
+
+Antes de alterar código, documentação ou infraestrutura, leia as [instruções do repositório](../AGENTS.md). Elas definem comandos de referência, limites de segurança, regras para arquivos gerados, critérios de validação e cuidados para mudanças estruturais.
