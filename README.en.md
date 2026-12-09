@@ -40,3 +40,7 @@ This project is built using Vibecoding, an AI-assisted software development appr
 
 - [Português (Brasil)](README.pt-BR.md)
 - [English](README.en.md)
+
+## Documentation
+
+Browse the [English documentation index](docs/README.en.md) or the [Portuguese index](docs/README.md) for architecture, agents, capabilities, integrations, tools, memory, hardware, research, and validation evidence.
