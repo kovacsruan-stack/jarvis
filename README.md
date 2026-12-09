@@ -1,3 +1,5 @@
+> Languages / Idiomas: [Português (Brasil)](README.pt-BR.md) · [English](README.en.md)
+
 # J.A.R.V.I.S.
 
 A browser voice assistant with an Iron Man holographic interface. Say
