@@ -334,10 +334,14 @@ def test_basic_skills_execution(temp_audit_and_memory):
     assert res_query.success is True
     assert len(res_query.data["items"]) >= 1
 
-    # 4. Search File
+    # 4. Search File — use an isolated fixture directory instead of
+    # depending on arbitrary files present in the CI runner's user profile.
+    search_fixture = Path(fixture["temp_dir"]) / "jarvis-search-fixture.txt"
+    search_fixture.write_text("fixture content", encoding="utf-8")
     res_file = dispatcher.dispatch(
         "search_file",
-        {"filename": "test"},
+        {"filename": "jarvis-search-fixture", "folder": fixture["temp_dir"]},
         ctx,
     )
     assert res_file.success is True
+    assert str(search_fixture) in res_file.data["files"]

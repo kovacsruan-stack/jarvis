@@ -48,9 +48,6 @@ class PiperTTSService:
             raise ValueError("VOICE_NOT_ALLOWED")
 
         model_path = VOICE_MODELS[voice_id]
-        if not model_path.is_file():
-            raise FileNotFoundError("VOICE_MODEL_NOT_INSTALLED")
-
         if self._voice is None or self._voice_id != voice_id:
             self._voice = self._voice_loader(str(model_path))
             self._voice_id = voice_id
